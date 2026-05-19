@@ -1,0 +1,152 @@
+{
+  "watchlist": ["BTCUSD", "ETHUSD", "SOLUSD", "XAUUSD", "USOIL"],
+  "default_timeframe": "5",
+
+  "instruments": {
+    "BTCUSD": {
+      "strategy": "ICT Killzone + OTE",
+      "timeframes": ["1", "5"],
+      "entry": [
+        "Trade ONLY during NY AM killzone (7:00–10:00 AM ET) or London open (2:00–5:00 AM ET)",
+        "On H1: confirm market structure — higher highs = bullish, lower lows = bearish",
+        "Wait for price to sweep a previous session high or low (liquidity grab)",
+        "Enter at OTE zone: 61.8%–79% Fibonacci retracement of the sweep move on M5/M1",
+        "Confirm with a rejection candle (pin bar or engulfing) at OTE level"
+      ],
+      "stop_loss": "Below the sweep wick (for longs) or above it (for shorts)",
+      "take_profit": "Next liquidity level or 2x–3x the SL distance",
+      "target_win_rate": "75–85%",
+      "rr": "1:2 minimum, target 1:3",
+      "skip_conditions": [
+        "Outside killzone windows",
+        "15 minutes before/after FOMC, CPI, or major news",
+        "When H1 market structure is unclear or ranging"
+      ]
+    },
+
+    "ETHUSD": {
+      "strategy": "SMC Order Block + Fair Value Gap (FVG)",
+      "timeframes": ["5", "15"],
+      "entry": [
+        "On H1: identify trend direction via market structure (HH/HL = bullish, LH/LL = bearish)",
+        "On M5: wait for price to sweep a high or low",
+        "Look for a Fair Value Gap (FVG) that overlaps with an Order Block",
+        "Enter when price retraces into the OB+FVG confluence zone",
+        "Confirm with a displacement candle closing back inside the FVG"
+      ],
+      "stop_loss": "Beyond the Order Block (1–3 ticks outside)",
+      "take_profit": "Next structure high/low or 2x SL",
+      "target_win_rate": "78–84%",
+      "rr": "1:2 minimum",
+      "skip_conditions": [
+        "No clear Order Block present",
+        "FVG and OB do not overlap",
+        "Counter-trend to H1 bias"
+      ]
+    },
+
+    "SOLUSD": {
+      "strategy": "Triple EMA Pullback + ATR Volatility Filter",
+      "timeframes": ["5", "15"],
+      "entry": [
+        "Set EMAs: 25, 50, 100 on 5M chart",
+        "Bias confirmed only when all 3 EMAs slope in same direction",
+        "Wait for price to pull back to the 25 EMA",
+        "Enter on a reversal candle (engulfing or pin bar) touching the 25 EMA",
+        "Bonus filter: ATR must have spiked 30%+ in last 15 minutes (volatility expansion confirms momentum)"
+      ],
+      "stop_loss": "Below the 50 EMA (for longs) or above it (for shorts)",
+      "take_profit": "2x the SL distance",
+      "target_win_rate": "83–87%",
+      "rr": "1:2",
+      "skip_conditions": [
+        "EMAs are tangled or flat — no clear slope",
+        "ATR is contracting (low volatility = no edge)",
+        "Price is extended far from 25 EMA — wait for the pullback, never chase"
+      ]
+    },
+
+    "XAUUSD": {
+      "strategy": "Sweep & Strike + OB+FVG Confluence",
+      "timeframes": ["1", "5"],
+      "entry": [
+        "Mark previous session highs and lows: Asia high/low, London high/low",
+        "Wait for price to pierce (sweep) the level by a few ticks — this hunts retail stops",
+        "Look for an immediate reversal candle (engulfing or pin bar) after the sweep",
+        "Bonus: confirm a Fair Value Gap or Order Block at the sweep level",
+        "Enter on close of the reversal candle",
+        "Best during London open (2–5 AM ET) and NY AM (7–10 AM ET)"
+      ],
+      "stop_loss": "Above/below the sweep wick",
+      "take_profit": "2x–3x the SL, or next session high/low",
+      "target_win_rate": "78–84%",
+      "rr": "1:2 to 1:3",
+      "skip_conditions": [
+        "No clean sweep of a session level — do not force entry",
+        "During high-impact news (NFP, FOMC, CPI) — skip 15 min before and after",
+        "Asian session only (low volatility, false signals)"
+      ]
+    },
+
+    "USOIL": {
+      "strategy": "VWAP + Order Block Mean Reversion",
+      "timeframes": ["1", "3"],
+      "entry": [
+        "Trade ONLY 9:00–11:00 AM ET (peak CL liquidity window)",
+        "Price must be extended from VWAP by more than 0.5%",
+        "Confirm there is a known Order Block at or near the extended price",
+        "Enter fade trade (reversion back toward VWAP) on a rejection candle at the OB",
+        "Extra edge: Wednesday 10:30 AM ET EIA inventory report creates high-probability moves — trade the reaction, not the announcement"
+      ],
+      "stop_loss": "Beyond the Order Block (invalidation level)",
+      "take_profit": "VWAP (first target), 2x SL (final target)",
+      "target_win_rate": "80–87%",
+      "rr": "1:2",
+      "skip_conditions": [
+        "Outside 9:00–11:00 AM ET window",
+        "Price already near VWAP — no extension, no trade",
+        "During EIA announcement itself (wait for candle to close first)",
+        "No Order Block at the extended price level"
+      ]
+    }
+  },
+
+  "bias_criteria": {
+    "bullish": [
+      "H1 market structure shows higher highs and higher lows",
+      "Price is above the 20 EMA on the 4H",
+      "RSI is below 60 (room to run)"
+    ],
+    "bearish": [
+      "H1 market structure shows lower highs and lower lows",
+      "Price is below the 20 EMA on the 4H",
+      "RSI is above 40 (room to drop)"
+    ],
+    "neutral": [
+      "Market structure is unclear — no consistent HH/HL or LH/LL",
+      "Price is chopping around the 20 EMA",
+      "RSI is between 45 and 55"
+    ]
+  },
+
+  "killzone_windows": {
+    "london_open":    "2:00 AM – 5:00 AM ET",
+    "ny_am":          "7:00 AM – 10:00 AM ET",
+    "london_close":   "10:00 AM – 12:00 PM ET",
+    "ny_pm":          "1:30 PM – 4:00 PM ET",
+    "avoid":          "Outside these windows — win rate drops to 40–50%"
+  },
+
+  "risk_rules": [
+    "Only take trades where R:R is at least 1:2",
+    "Never trade outside the killzone windows defined above",
+    "Skip all setups 15 minutes before and after high-impact news (FOMC, CPI, NFP, EIA)",
+    "Maximum 2 open positions at once",
+    "Maximum 5 trades per day — quality over quantity",
+    "If I have 2 losing trades in a row, stop for the day",
+    "Never risk more than 1% of account per trade",
+    "Never chase — if the entry candle is missed, wait for the next setup"
+  ],
+
+  "notes": "Strategies sourced from ICT (Inner Circle Trader), SMC (Smart Money Concepts), and VWAP mean reversion research. Target win rates 78–87% per instrument when rules are followed strictly. Win rate drops sharply when trading outside killzones or ignoring skip conditions."
+}

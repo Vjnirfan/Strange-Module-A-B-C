@@ -1,0 +1,425 @@
+//@version=6
+indicator("Trading Rules [All Strategies]", overlay=true, max_lines_count=500, max_boxes_count=200, max_labels_count=500)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SYMBOL DETECTION — pick strategy based on current ticker
+// ═══════════════════════════════════════════════════════════════════════════
+sym = syminfo.ticker
+
+is_btc   = str.contains(sym, "BTC")
+is_eth   = str.contains(sym, "ETH")
+is_sol   = str.contains(sym, "SOL")
+is_xau   = str.contains(sym, "XAU") or str.contains(sym, "GOLD")
+is_oil   = str.contains(sym, "CL") or str.contains(sym, "USOIL") or str.contains(sym, "OIL") or str.contains(sym, "WTI")
+
+strategy_name = is_btc ? "ICT KZ+OTE" : is_eth ? "SMC OB+FVG" : is_sol ? "EMA+ATR" : is_xau ? "Sweep+Strike" : is_oil ? "VWAP+OB" : "Universal"
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SESSION / KILLZONE HELPERS
+// ═══════════════════════════════════════════════════════════════════════════
+et_h    = hour(time, "America/New_York")
+et_m    = minute(time, "America/New_York")
+et      = et_h * 100 + et_m
+
+london  = et >= 200  and et < 500
+ny_am   = et >= 700  and et < 1000
+lclose  = et >= 1000 and et < 1200
+ny_pm   = et >= 1330 and et < 1600
+in_kz   = london or ny_am or lclose or ny_pm
+kz_name = london ? "London" : ny_am ? "NY AM" : lclose ? "LDN Close" : ny_pm ? "NY PM" : "-"
+
+cl_window = et >= 900 and et < 1100  // USOIL: 9-11 AM ET
+
+// ═══════════════════════════════════════════════════════════════════════════
+// KILLZONE BACKGROUND (BTC / XAU / universal)
+// ═══════════════════════════════════════════════════════════════════════════
+show_kz = is_btc or is_xau or (not is_eth and not is_sol and not is_oil)
+bgcolor(show_kz and london ? color.new(color.blue,   90) : na, title="London KZ")
+bgcolor(show_kz and ny_am  ? color.new(color.green,  90) : na, title="NY AM KZ")
+bgcolor(show_kz and lclose ? color.new(color.orange, 90) : na, title="LDN Close KZ")
+bgcolor(show_kz and ny_pm  ? color.new(color.purple, 90) : na, title="NY PM KZ")
+bgcolor(is_oil and cl_window ? color.new(color.teal, 90) : na,  title="CL Window")
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// RSI for bias filter (Patch 2)
+// ═══════════════════════════════════════════════════════════════════════════
+rsi14 = ta.rsi(close, 14)
+plot(rsi14, "RSI", display=display.data_window)
+bull_rsi_ok = rsi14 >= 40 and rsi14 <= 60
+bear_rsi_ok = rsi14 >= 40 and rsi14 <= 60
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SHARED: PREV DAY HIGH / LOW
+// ═══════════════════════════════════════════════════════════════════════════
+var float pd_high = na
+var float pd_low  = na
+var float d_high  = high
+var float d_low   = low
+
+if ta.change(time("D")) != 0
+    pd_high := d_high
+    pd_low  := d_low
+    d_high  := high
+    d_low   := low
+else
+    d_high := math.max(d_high, high)
+    d_low  := math.min(d_low,  low)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// STRATEGY 1 – BTC: ICT Killzone + OTE
+// ═══════════════════════════════════════════════════════════════════════════
+plot(is_btc or is_xau ? pd_high : na, "PDH", color=color.new(color.red,  20), linewidth=1, style=plot.style_stepline)
+plot(is_btc or is_xau ? pd_low  : na, "PDL", color=color.new(color.lime, 20), linewidth=1, style=plot.style_stepline)
+
+swept_high = not na(pd_high) and high > pd_high and close < pd_high
+swept_low  = not na(pd_low)  and low  < pd_low  and close > pd_low
+
+var box  ote_box  = na
+var line ote_mid  = na
+var bool ote_live = false
+
+if (is_btc or is_xau) and (swept_high or swept_low)
+    box.delete(ote_box)
+    line.delete(ote_mid)
+    rng     = swept_high ? (high - low) : (high[1] - low)
+    top_ref = swept_high ? high : high[1]
+    bot_ref = swept_high ? low  : low
+    ote_top = swept_high ? top_ref - rng * 0.618 : bot_ref + rng * 0.79
+    ote_bot = swept_high ? top_ref - rng * 0.79  : bot_ref + rng * 0.618
+    mid50   = (ote_top + ote_bot) / 2
+    ote_box := box.new(bar_index, ote_top, bar_index + 40, ote_bot, border_color=color.new(color.yellow, 0), bgcolor=color.new(color.yellow, 78))
+    ote_mid := line.new(bar_index, mid50, bar_index + 40, mid50, color=color.new(color.yellow, 30), style=line.style_dashed)
+    label.new(bar_index + 40, mid50, "OTE 0.618-0.79", style=label.style_label_left, color=color.new(color.yellow, 20), textcolor=color.black, size=size.tiny)
+    ote_live := true
+    lbl = swept_high ? "SWEEP HIGH ↑" : "SWEEP LOW ↓"
+    ypos = swept_high ? high : low
+    sty  = swept_high ? label.style_label_down : label.style_label_up
+    label.new(bar_index, ypos, lbl, style=sty, color=swept_high ? color.red : color.lime, textcolor=color.white, size=size.small)
+
+if ote_live and not na(ote_mid)
+    if (close > line.get_y1(ote_mid) and close[1] < line.get_y1(ote_mid)) or (close < line.get_y1(ote_mid) and close[1] > line.get_y1(ote_mid))
+        ote_live := false
+
+// ═══════════════════════════════════════════════════════════════════════════
+// STRATEGY 2 – ETH: SMC Order Block + FVG
+// ═══════════════════════════════════════════════════════════════════════════
+[h1_h, h1_l] = request.security(syminfo.tickerid, "60", [high, low], lookahead=barmerge.lookahead_off)
+h1_hh = h1_h > h1_h[1] and h1_h[1] > h1_h[2]
+h1_hl = h1_l > h1_l[1] and h1_l[1] > h1_l[2]
+h1_lh = h1_h < h1_h[1] and h1_h[1] < h1_h[2]
+h1_ll = h1_l < h1_l[1] and h1_l[1] < h1_l[2]
+h1_bull = h1_hh and h1_hl
+h1_bear = h1_lh and h1_ll
+
+bull_fvg = low > high[2]
+bear_fvg = high < low[2]
+
+plotshape(bull_fvg, "Bull FVG", shape.circle, location.belowbar, color.new(color.lime, 40), size=size.tiny)
+plotshape(bear_fvg, "Bear FVG", shape.circle, location.abovebar, color.new(color.red,  40), size=size.tiny)
+
+strong_bull_imp = is_eth and close > close[1] * 1.003 and close > open
+strong_bear_imp = is_eth and close < close[1] * 0.997 and close < open
+
+var box[] bull_ob = array.new_box()
+var box[] bear_ob = array.new_box()
+
+if strong_bull_imp
+    for i = 1 to 5
+        if close[i] < open[i]
+            b = box.new(bar_index - i, open[i], bar_index + 40, close[i], border_color=color.new(color.lime, 0), bgcolor=color.new(color.lime, 80))
+            label.new(bar_index + 40, (open[i] + close[i]) / 2, "Bull OB", style=label.style_label_left, color=color.new(color.lime, 20), textcolor=color.black, size=size.tiny)
+            array.push(bull_ob, b)
+            if array.size(bull_ob) > 10
+                box.delete(array.shift(bull_ob))
+            break
+
+if strong_bear_imp
+    for i = 1 to 5
+        if close[i] > open[i]
+            b = box.new(bar_index - i, close[i], bar_index + 40, open[i], border_color=color.new(color.red, 0), bgcolor=color.new(color.red, 80))
+            label.new(bar_index + 40, (close[i] + open[i]) / 2, "Bear OB", style=label.style_label_left, color=color.new(color.red, 20), textcolor=color.white, size=size.tiny)
+            array.push(bear_ob, b)
+            if array.size(bear_ob) > 10
+                box.delete(array.shift(bear_ob))
+            break
+
+// ═══════════════════════════════════════════════════════════════════════════
+// STRATEGY 3 – SOL: Triple EMA Pullback + ATR filter
+// ═══════════════════════════════════════════════════════════════════════════
+ema25  = ta.ema(close, 25)
+ema50  = ta.ema(close, 50)
+ema100 = ta.ema(close, 100)
+
+plot(is_sol ? ema25  : na, "EMA 25",  color=color.new(color.yellow, 0), linewidth=2)
+plot(is_sol ? ema50  : na, "EMA 50",  color=color.new(color.orange, 0), linewidth=2)
+plot(is_sol ? ema100 : na, "EMA 100", color=color.new(color.red,    0), linewidth=2)
+
+sol_bull = ema25 > ema50 and ema50 > ema100 and ema25 - ema25[3] > 0 and ema50 - ema50[3] > 0
+sol_bear = ema25 < ema50 and ema50 < ema100 and ema25 - ema25[3] < 0 and ema50 - ema50[3] < 0
+atr14    = ta.atr(14)
+atr_base = ta.sma(atr14, 3)[1]  // 15min on 5m = 3 bars (Patch 4)
+atr_spike = atr14 >= atr_base * 1.30
+bgcolor(is_sol and not sol_bull and not sol_bear ? color.new(color.gray, 93) : na, title="SOL: EMAs flat")
+bgcolor(is_sol and atr_spike and (sol_bull or sol_bear) ? color.new(color.teal, 90) : na, title="SOL: ATR spike")
+
+// ═══════════════════════════════════════════════════════════════════════════
+// STRATEGY 4 – XAU: Sweep & Strike (session levels already via PDH/PDL)
+// Asia + London session H/L
+// ═══════════════════════════════════════════════════════════════════════════
+is_asia_sess   = et >= 1800 or et < 200
+is_london_sess = et >= 200  and et < 1000
+
+var float asia_hi = na
+var float asia_lo = na
+var float ldn_hi  = na
+var float ldn_lo  = na
+var bool  was_asia_s   = false
+var bool  was_ldn_s    = false
+
+if is_asia_sess and not was_asia_s
+    asia_hi := high
+    asia_lo := low
+else if is_asia_sess
+    asia_hi := math.max(nz(asia_hi, high), high)
+    asia_lo := math.min(nz(asia_lo,  low),  low)
+
+if is_london_sess and not was_ldn_s
+    ldn_hi := high
+    ldn_lo := low
+else if is_london_sess
+    ldn_hi := math.max(nz(ldn_hi, high), high)
+    ldn_lo := math.min(nz(ldn_lo,  low),  low)
+
+was_asia_s := is_asia_sess
+was_ldn_s  := is_london_sess
+
+plot(is_xau ? asia_hi : na, "Asia H", color=color.new(color.blue,   20), linewidth=1, style=plot.style_stepline)
+plot(is_xau ? asia_lo : na, "Asia L", color=color.new(color.blue,   20), linewidth=1, style=plot.style_stepline)
+plot(is_xau ? ldn_hi  : na, "LDN H",  color=color.new(color.orange, 20), linewidth=1, style=plot.style_stepline)
+plot(is_xau ? ldn_lo  : na, "LDN L",  color=color.new(color.orange, 20), linewidth=1, style=plot.style_stepline)
+
+xau_sw_hi = is_xau and (high > nz(asia_hi) and close < nz(asia_hi) or high > nz(ldn_hi) and close < nz(ldn_hi))
+xau_sw_lo = is_xau and (low  < nz(asia_lo) and close > nz(asia_lo) or low  < nz(ldn_lo) and close > nz(ldn_lo))
+
+// ═══════════════════════════════════════════════════════════════════════════
+// STRATEGY 5 – OIL: VWAP + OB Mean Reversion
+// ═══════════════════════════════════════════════════════════════════════════
+var float vwap_n = 0.0
+var float vwap_d = 0.0
+if ta.change(time("D")) != 0
+    vwap_n := 0.0
+    vwap_d := 0.0
+vwap_n += hlc3 * volume
+vwap_d += volume
+vwap_val = vwap_n / vwap_d
+
+upper_ext = vwap_val * 1.005
+lower_ext = vwap_val * 0.995
+ext_high  = close > upper_ext
+ext_low   = close < lower_ext
+
+plot(is_oil ? vwap_val  : na, "VWAP",      color=color.white,              linewidth=2)
+plot(is_oil ? upper_ext : na, "VWAP+0.5%", color=color.new(color.red,  30), linewidth=1, style=plot.style_stepline)
+plot(is_oil ? lower_ext : na, "VWAP-0.5%", color=color.new(color.lime, 30), linewidth=1, style=plot.style_stepline)
+
+is_wed_eia = dayofweek == dayofweek.wednesday and et >= 1030 and et < 1100
+bgcolor(is_oil and is_wed_eia ? color.new(color.purple, 85) : na, title="EIA Window")
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SHARED ENTRY SIGNALS
+// ═══════════════════════════════════════════════════════════════════════════
+pin_bull = (close > open) and ((open - low)  > 1.5 * math.abs(close - open))
+pin_bear = (close < open) and ((high - open) > 1.5 * math.abs(close - open))
+eng_bull  = close > open and close > open[1] and open < close[1]
+eng_bear  = close < open and close < open[1] and open > close[1]
+
+// BTC: ICT OTE entry (Patch 6: gate to OTE zone)
+in_ote_zone = ote_live and not na(ote_box) and close <= box.get_top(ote_box) and close >= box.get_bottom(ote_box)
+btc_long  = is_btc and in_kz and swept_low[1]  and in_ote_zone and (pin_bull or eng_bull)
+btc_short = is_btc and in_kz and swept_high[1] and in_ote_zone and (pin_bear or eng_bear)
+
+// ETH: displacement after OB+FVG
+candle_rng = high - low
+avg_rng    = ta.sma(candle_rng, 14)
+eth_long   = is_eth and in_kz and h1_bull and close > open and candle_rng > avg_rng * 1.5 and bull_fvg[1]  // Patch 7
+eth_short  = is_eth and in_kz and h1_bear and close < open and candle_rng > avg_rng * 1.5 and bear_fvg[1]  // Patch 7
+
+// SOL: EMA pullback + ATR
+sol_touch_bull = is_sol and low <= ema25 and low >= ema50 and sol_bull
+sol_touch_bear = is_sol and high >= ema25 and high <= ema50 and sol_bear
+sol_long  = is_sol and in_kz and sol_bull and atr_spike and sol_touch_bull[1] and (pin_bull or eng_bull)  // Patch 7
+sol_short = is_sol and in_kz and sol_bear and atr_spike and sol_touch_bear[1] and (pin_bear or eng_bear)  // Patch 7
+
+// XAU: reversal candle after sweep
+xau_long  = is_xau and in_kz and xau_sw_lo[1] and (pin_bull or eng_bull)
+xau_short = is_xau and in_kz and xau_sw_hi[1] and (pin_bear or eng_bear)
+
+// OIL: fade to VWAP
+oil_long  = is_oil and cl_window and ext_low  and (pin_bull or eng_bull)
+oil_short = is_oil and cl_window and ext_high and (pin_bear or eng_bear)
+
+long_sig  = btc_long  or eth_long  or sol_long  or xau_long  or oil_long
+short_sig = btc_short or eth_short or sol_short or xau_short or oil_short
+
+plotshape(long_sig,  "LONG",  shape.triangleup,   location.belowbar, color.lime, size=size.normal)
+plotshape(short_sig, "SHORT", shape.triangledown,  location.abovebar, color.red,  size=size.normal)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ENTRY / SL / EXIT — most recent trade (universal for all 5 strategies)
+// SL: 3-bar swing (BTC/ETH/XAU/OIL) or EMA50 (SOL).  Exit: 2R, or VWAP for OIL.
+// ═══════════════════════════════════════════════════════════════════════════
+var float t_entry  = na
+var float t_sl     = na
+var float t_tp     = na
+var bool  t_long   = false
+var bool  t_active = false
+var line  ln_entry = na
+var line  ln_sl    = na
+var line  ln_tp    = na
+var label lb_entry = na
+var label lb_sl    = na
+var label lb_tp    = na
+
+sl_long_default  = math.min(low,  low[1],  low[2])
+sl_short_default = math.max(high, high[1], high[2])
+
+if long_sig
+    t_long   := true
+    t_active := true
+    t_entry  := close
+    t_sl     := is_sol ? ema50 : sl_long_default
+    t_tp     := is_oil ? vwap_val : t_entry + (t_entry - t_sl) * 2
+
+if short_sig
+    t_long   := false
+    t_active := true
+    t_entry  := close
+    t_sl     := is_sol ? ema50 : sl_short_default
+    t_tp     := is_oil ? vwap_val : t_entry - (t_sl - t_entry) * 2
+
+if t_active and not na(t_sl) and not na(t_tp)
+    hit_sl = t_long ? low <= t_sl : high >= t_sl
+    hit_tp = t_long ? high >= t_tp : low <= t_tp
+    if hit_sl or hit_tp
+        t_active := false
+
+if barstate.islast and t_active and not na(t_entry) and not na(t_sl) and not na(t_tp)
+    if not na(ln_entry)
+        line.delete(ln_entry)
+    if not na(ln_sl)
+        line.delete(ln_sl)
+    if not na(ln_tp)
+        line.delete(ln_tp)
+    if not na(lb_entry)
+        label.delete(lb_entry)
+    if not na(lb_sl)
+        label.delete(lb_sl)
+    if not na(lb_tp)
+        label.delete(lb_tp)
+    x1 = bar_index - 30
+    x2 = bar_index + 20
+    ln_entry := line.new(x1, t_entry, x2, t_entry, color=color.new(color.white, 0), width=2)
+    ln_sl    := line.new(x1, t_sl,    x2, t_sl,    color=color.new(color.red,   0), width=2, style=line.style_dashed)
+    ln_tp    := line.new(x1, t_tp,    x2, t_tp,    color=color.new(color.lime,  0), width=2, style=line.style_dashed)
+    lb_entry := label.new(x2, t_entry, "Entry " + str.tostring(t_entry, "#.##"), style=label.style_label_left, color=color.new(color.white, 0), textcolor=color.black, size=size.small)
+    lb_sl    := label.new(x2, t_sl,    "SL "    + str.tostring(t_sl,    "#.##"), style=label.style_label_left, color=color.new(color.red,   0), textcolor=color.white, size=size.small)
+    lb_tp    := label.new(x2, t_tp,    "Exit "  + str.tostring(t_tp,    "#.##"), style=label.style_label_left, color=color.new(color.lime,  0), textcolor=color.white, size=size.small)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LINE LABELS — name each plotted level at the right edge with current price
+// ═══════════════════════════════════════════════════════════════════════════
+var label lbl_pdh    = na
+var label lbl_pdl    = na
+var label lbl_asia_h = na
+var label lbl_asia_l = na
+var label lbl_ldn_h  = na
+var label lbl_ldn_l  = na
+var label lbl_e25    = na
+var label lbl_e50    = na
+var label lbl_e100   = na
+var label lbl_vw     = na
+var label lbl_vw_up  = na
+var label lbl_vw_dn  = na
+
+show_pdhpdl = (is_btc or is_xau) and barstate.islast
+show_sess   = is_xau and barstate.islast
+show_ema    = is_sol and barstate.islast
+show_vwap   = is_oil and barstate.islast
+
+if show_pdhpdl and not na(pd_high)
+    if not na(lbl_pdh)
+        label.delete(lbl_pdh)
+    lbl_pdh := label.new(bar_index + 3, pd_high, "PDH " + str.tostring(pd_high, "#.##"), style=label.style_label_left, color=color.new(color.red, 20), textcolor=color.white, size=size.tiny)
+
+if show_pdhpdl and not na(pd_low)
+    if not na(lbl_pdl)
+        label.delete(lbl_pdl)
+    lbl_pdl := label.new(bar_index + 3, pd_low, "PDL " + str.tostring(pd_low, "#.##"), style=label.style_label_left, color=color.new(color.lime, 20), textcolor=color.white, size=size.tiny)
+
+if show_sess and not na(asia_hi)
+    if not na(lbl_asia_h)
+        label.delete(lbl_asia_h)
+    lbl_asia_h := label.new(bar_index + 3, asia_hi, "Asia H " + str.tostring(asia_hi, "#.##"), style=label.style_label_left, color=color.new(color.blue, 20), textcolor=color.white, size=size.tiny)
+
+if show_sess and not na(asia_lo)
+    if not na(lbl_asia_l)
+        label.delete(lbl_asia_l)
+    lbl_asia_l := label.new(bar_index + 3, asia_lo, "Asia L " + str.tostring(asia_lo, "#.##"), style=label.style_label_left, color=color.new(color.blue, 20), textcolor=color.white, size=size.tiny)
+
+if show_sess and not na(ldn_hi)
+    if not na(lbl_ldn_h)
+        label.delete(lbl_ldn_h)
+    lbl_ldn_h := label.new(bar_index + 3, ldn_hi, "LDN H " + str.tostring(ldn_hi, "#.##"), style=label.style_label_left, color=color.new(color.orange, 20), textcolor=color.white, size=size.tiny)
+
+if show_sess and not na(ldn_lo)
+    if not na(lbl_ldn_l)
+        label.delete(lbl_ldn_l)
+    lbl_ldn_l := label.new(bar_index + 3, ldn_lo, "LDN L " + str.tostring(ldn_lo, "#.##"), style=label.style_label_left, color=color.new(color.orange, 20), textcolor=color.white, size=size.tiny)
+
+if show_ema
+    if not na(lbl_e25)
+        label.delete(lbl_e25)
+    lbl_e25 := label.new(bar_index + 3, ema25, "EMA 25 " + str.tostring(ema25, "#.##"), style=label.style_label_left, color=color.new(color.yellow, 20), textcolor=color.black, size=size.tiny)
+    if not na(lbl_e50)
+        label.delete(lbl_e50)
+    lbl_e50 := label.new(bar_index + 3, ema50, "EMA 50 " + str.tostring(ema50, "#.##"), style=label.style_label_left, color=color.new(color.orange, 20), textcolor=color.white, size=size.tiny)
+    if not na(lbl_e100)
+        label.delete(lbl_e100)
+    lbl_e100 := label.new(bar_index + 3, ema100, "EMA 100 " + str.tostring(ema100, "#.##"), style=label.style_label_left, color=color.new(color.red, 20), textcolor=color.white, size=size.tiny)
+
+if show_vwap
+    if not na(lbl_vw)
+        label.delete(lbl_vw)
+    lbl_vw := label.new(bar_index + 3, vwap_val, "VWAP " + str.tostring(vwap_val, "#.##"), style=label.style_label_left, color=color.new(color.gray, 20), textcolor=color.white, size=size.tiny)
+    if not na(lbl_vw_up)
+        label.delete(lbl_vw_up)
+    lbl_vw_up := label.new(bar_index + 3, upper_ext, "+0.5% " + str.tostring(upper_ext, "#.##"), style=label.style_label_left, color=color.new(color.red, 30), textcolor=color.white, size=size.tiny)
+    if not na(lbl_vw_dn)
+        label.delete(lbl_vw_dn)
+    lbl_vw_dn := label.new(bar_index + 3, lower_ext, "-0.5% " + str.tostring(lower_ext, "#.##"), style=label.style_label_left, color=color.new(color.lime, 30), textcolor=color.white, size=size.tiny)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// DASHBOARD
+// ═══════════════════════════════════════════════════════════════════════════
+var table dash = table.new(position.top_right, 2, 7, bgcolor=color.new(color.black, 65), border_width=1, border_color=color.new(color.gray, 50))
+if barstate.islast
+    dash_col = is_btc ? color.new(color.navy, 40) : is_eth ? color.new(color.teal, 40) : is_sol ? color.new(color.purple, 40) : is_xau ? color.new(color.maroon, 40) : color.new(color.teal, 40)
+    table.cell(dash, 0, 0, strategy_name, bgcolor=dash_col, text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 0, sym,           bgcolor=dash_col, text_color=color.white, text_size=size.small)
+    table.cell(dash, 0, 1, "Killzone",    text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 1, in_kz ? kz_name : "-", text_color=in_kz ? color.lime : color.gray, text_size=size.tiny)
+    table.cell(dash, 0, 2, "H1 Bias",     text_color=color.gray,  text_size=size.tiny)
+    h1txt = h1_bull ? "BULL" : h1_bear ? "BEAR" : "FLAT"
+    table.cell(dash, 1, 2, h1txt, text_color=h1_bull ? color.lime : h1_bear ? color.red : color.gray, text_size=size.tiny)
+    table.cell(dash, 0, 3, "OTE Active",  text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 3, ote_live ? "YES" : "-", text_color=ote_live ? color.yellow : color.gray, text_size=size.tiny)
+    table.cell(dash, 0, 4, is_oil ? "VWAP" : "PDH", text_color=color.gray, text_size=size.tiny)
+    v4 = is_oil ? str.tostring(vwap_val, "#.00") : not na(pd_high) ? str.tostring(pd_high, "#.00") : "-"
+    table.cell(dash, 1, 4, v4, text_color=color.red, text_size=size.tiny)
+    table.cell(dash, 0, 5, is_oil ? "Ext%" : "PDL", text_color=color.gray, text_size=size.tiny)
+    v5 = is_oil ? str.tostring(math.round((close - vwap_val) / vwap_val * 100, 3), "#.000") + "%" : not na(pd_low) ? str.tostring(pd_low, "#.00") : "-"
+    table.cell(dash, 1, 5, v5, text_color=color.lime, text_size=size.tiny)
+    table.cell(dash, 0, 6, is_sol ? "ATR Spike" : is_oil ? "EIA Wed" : "In Window", text_color=color.gray, text_size=size.tiny)
+    v6 = is_sol ? (atr_spike?"YES":"NO") : is_oil ? (is_wed_eia?"ACTIVE":"-") : (in_kz?kz_name:"-")
+    table.cell(dash, 1, 6, v6, text_color=is_sol and atr_spike or is_oil and is_wed_eia or in_kz ? color.lime : color.gray, text_size=size.tiny)

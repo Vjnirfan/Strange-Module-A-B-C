@@ -1,0 +1,23 @@
+node_modules/
+screenshots/
+scripts/current.pine
+temp_*
+*.log
+discovery-log.json
+
+# v-2 additions — per-user Bayesian tracker state (never commit)
+.suite-bayesian.json
+
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Install-time symlink created by the one-shot setup
+AGENTS.md
+
+# Local Claude Code passcode unlock token (never commit)
+.claude/.session-unlock
+
+# Per-user Claude Code permission overrides (machine-local, never commit)
+.claude/settings.local.json

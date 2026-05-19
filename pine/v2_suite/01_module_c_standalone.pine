@@ -1,0 +1,166 @@
+//@version=6
+indicator("Smart Filter [Module C]", "SmartFilt", overlay=true, max_labels_count=100)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// MODULE C — STANDALONE SMART FILTER
+// Regime classifier + Vol regime + News blackout + Bayesian tracker
+// No external data feeds (toggleable). All NA-safe.
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ─── INPUTS ─────────────────────────────────────────────────────────────────
+g_regime = "Regime Classifier"
+adx_len       = input.int(14, "ADX length", minval=5, group=g_regime)
+adx_trend_min = input.float(20, "ADX trend threshold", step=1, group=g_regime)
+adx_chop_max  = input.float(15, "ADX chop threshold",  step=1, group=g_regime)
+
+g_vol = "Volatility Regime"
+atr_pct_lb    = input.int(100, "ATR percentile lookback", minval=20, group=g_vol)
+atr_low_thr   = input.float(0.25, "Low vol threshold (0-1)", step=0.05, group=g_vol)
+atr_high_thr  = input.float(0.90, "Panic vol threshold (0-1)", step=0.05, group=g_vol)
+
+g_news = "News Blackout"
+news_blackout_min = input.int(15, "Blackout minutes ±", minval=5, group=g_news)
+show_news_bg      = input.bool(true, "Highlight blackout window", group=g_news)
+
+g_dash = "Dashboard"
+show_dash = input.bool(true, "Show dashboard", group=g_dash)
+
+// ─── REGIME CLASSIFIER (ADX) ────────────────────────────────────────────────
+[diplus, diminus, adxv] = ta.dmi(adx_len, adx_len)
+adx_safe = nz(adxv, 0.0)
+regime_trending = adx_safe >= adx_trend_min
+regime_chop     = adx_safe <= adx_chop_max
+regime_mid      = not regime_trending and not regime_chop
+
+// ─── VOL REGIME (ATR percentile) ────────────────────────────────────────────
+atr_v  = ta.atr(14)
+atr_pr = nz(ta.percentrank(atr_v, atr_pct_lb), 50.0) / 100.0
+vol_low    = atr_pr < atr_low_thr
+vol_panic  = atr_pr > atr_high_thr
+vol_normal = not vol_low and not vol_panic
+
+// ─── NEWS BLACKOUT ──────────────────────────────────────────────────────────
+// Hardcoded high-impact events. Times in ET (America/New_York).
+et_h_c = hour(time,   "America/New_York")
+et_m_c = minute(time, "America/New_York")
+et_min = et_h_c * 60 + et_m_c
+
+f_in_blackout(int yr, int mo, int dy, int eh, int em) =>
+    year == yr and month == mo and dayofmonth == dy and math.abs(et_min - (eh * 60 + em)) <= news_blackout_min
+
+is_news_blackout =
+     f_in_blackout(2026, 5, 20, 14, 0)   // mock FOMC
+  or f_in_blackout(2026, 5, 22, 8, 30)   // mock NFP
+  or f_in_blackout(2026, 5, 27, 8, 30)   // mock CPI
+  or f_in_blackout(2026, 6, 17, 14, 0)   // mock FOMC June
+
+bgcolor(show_news_bg and is_news_blackout ? color.new(color.fuchsia, 75) : na, title="News blackout")
+
+// ─── BAYESIAN HIT-RATE TRACKER (na-safe) ────────────────────────────────────
+// Track ANY price moves: simulate a long trade every N bars (M5 wick wins/loses)
+// As a self-test, this proves the tracker arrays work. Real wiring to external
+// signals would replace the simulated trigger with an external boolean.
+
+g_bay = "Bayesian Tracker"
+bay_max_n = input.int(50, "Max trades to track", minval=10, group=g_bay)
+sim_every = input.int(0, "DEBUG: simulate a trade every N bars (0=off)", minval=0, group=g_bay)
+
+var int[] long_out  = array.new_int()
+var int[] short_out = array.new_int()
+var bool  trk_active = false
+var bool  trk_is_long = false
+var float trk_entry = na
+var float trk_sl    = na
+var float trk_tp    = na
+
+// External signal placeholder (replace with real signal from Suite)
+sim_trigger = sim_every > 0 and bar_index % sim_every == 0
+atr_for_sim = ta.atr(14)  // hoisted out of if-block per Pine warning
+
+// Start a simulated long when triggered AND no active trade
+if sim_trigger and not trk_active
+    trk_active  := true
+    trk_is_long := true
+    trk_entry   := close
+    trk_sl      := close - atr_for_sim * 2
+    trk_tp      := close + atr_for_sim * 4
+
+// Check exit (na-safe — all comparisons require non-na entry/sl/tp)
+if trk_active and not na(trk_entry) and not na(trk_sl) and not na(trk_tp)
+    hit_sl = trk_is_long ? low <= trk_sl : high >= trk_sl
+    hit_tp = trk_is_long ? high >= trk_tp : low <= trk_tp
+    if hit_tp
+        if trk_is_long
+            array.push(long_out, 1)
+            if array.size(long_out) > bay_max_n
+                array.shift(long_out)
+        else
+            array.push(short_out, 1)
+            if array.size(short_out) > bay_max_n
+                array.shift(short_out)
+        trk_active := false
+    else if hit_sl
+        if trk_is_long
+            array.push(long_out, 0)
+            if array.size(long_out) > bay_max_n
+                array.shift(long_out)
+        else
+            array.push(short_out, 0)
+            if array.size(short_out) > bay_max_n
+                array.shift(short_out)
+        trk_active := false
+
+long_n  = array.size(long_out)
+short_n = array.size(short_out)
+long_wins  = long_n  > 0 ? array.sum(long_out)  : 0
+short_wins = short_n > 0 ? array.sum(short_out) : 0
+long_hit_rate  = long_n  > 0 ? long_wins  / long_n  : 0.5
+short_hit_rate = short_n > 0 ? short_wins / short_n : 0.5
+
+// ─── EXPORTS (data window) ──────────────────────────────────────────────────
+plot(adx_safe,             "ADX",         display=display.data_window)
+plot(atr_pr,               "ATR_Pct",     display=display.data_window)
+plot(regime_trending ? 1 : 0, "RegimeTrend", display=display.data_window)
+plot(regime_chop     ? 1 : 0, "RegimeChop",  display=display.data_window)
+plot(regime_mid      ? 1 : 0, "RegimeMid",   display=display.data_window)
+plot(vol_low         ? 1 : 0, "VolLow",      display=display.data_window)
+plot(vol_panic       ? 1 : 0, "VolPanic",    display=display.data_window)
+plot(vol_normal      ? 1 : 0, "VolNormal",   display=display.data_window)
+plot(is_news_blackout ? 1 : 0, "NewsBlackout", display=display.data_window)
+plot(long_n,               "LongTrades",  display=display.data_window)
+plot(short_n,              "ShortTrades", display=display.data_window)
+plot(long_hit_rate,        "LongHitRate", display=display.data_window)
+plot(short_hit_rate,       "ShortHitRate", display=display.data_window)
+
+// ─── DASHBOARD ──────────────────────────────────────────────────────────────
+var table dash_sf = table.new(position.bottom_left, 2, 7, bgcolor=color.new(color.black, 70), border_width=1, border_color=color.new(color.gray, 50))
+if show_dash and barstate.islast
+    table.cell(dash_sf, 0, 0, "SMART FILTER", bgcolor=color.new(color.teal, 30), text_color=color.white, text_size=size.small)
+    table.cell(dash_sf, 1, 0, syminfo.ticker, bgcolor=color.new(color.teal, 30), text_color=color.white, text_size=size.small)
+
+    table.cell(dash_sf, 0, 1, "Regime", text_color=color.gray, text_size=size.tiny)
+    reg_txt = regime_trending ? "TREND" : regime_chop ? "CHOP" : "MID"
+    reg_col = regime_trending ? color.lime : regime_chop ? color.red : color.yellow
+    table.cell(dash_sf, 1, 1, reg_txt + " (" + str.tostring(adx_safe, "#.#") + ")", text_color=reg_col, text_size=size.tiny)
+
+    table.cell(dash_sf, 0, 2, "Vol", text_color=color.gray, text_size=size.tiny)
+    vol_txt = vol_panic ? "PANIC" : vol_low ? "DEAD" : "OK"
+    vol_col = vol_panic ? color.red : vol_low ? color.gray : color.lime
+    table.cell(dash_sf, 1, 2, vol_txt + " (" + str.tostring(math.round(atr_pr * 100)) + "%)", text_color=vol_col, text_size=size.tiny)
+
+    table.cell(dash_sf, 0, 3, "News", text_color=color.gray, text_size=size.tiny)
+    table.cell(dash_sf, 1, 3, is_news_blackout ? "BLACKOUT" : "OK",
+               text_color=is_news_blackout ? color.red : color.lime, text_size=size.tiny)
+
+    table.cell(dash_sf, 0, 4, "Long Hit", text_color=color.gray, text_size=size.tiny)
+    table.cell(dash_sf, 1, 4, str.tostring(math.round(long_hit_rate * 100)) + "% (" + str.tostring(long_n) + ")",
+               text_color=long_n >= 10 and long_hit_rate < 0.45 ? color.red : color.lime, text_size=size.tiny)
+
+    table.cell(dash_sf, 0, 5, "Short Hit", text_color=color.gray, text_size=size.tiny)
+    table.cell(dash_sf, 1, 5, str.tostring(math.round(short_hit_rate * 100)) + "% (" + str.tostring(short_n) + ")",
+               text_color=short_n >= 10 and short_hit_rate < 0.45 ? color.red : color.lime, text_size=size.tiny)
+
+    table.cell(dash_sf, 0, 6, "Verdict", text_color=color.gray, text_size=size.tiny)
+    verdict = regime_chop or vol_panic or is_news_blackout ? "🚫 BLOCK" : "✅ OK"
+    verdict_col = regime_chop or vol_panic or is_news_blackout ? color.red : color.lime
+    table.cell(dash_sf, 1, 6, verdict, text_color=verdict_col, text_size=size.tiny)

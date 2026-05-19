@@ -1,0 +1,821 @@
+//@version=6
+indicator("Trading Suite [Rules + Mod A]", "Suite", overlay=true, max_lines_count=500, max_boxes_count=500, max_labels_count=500)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SYMBOL DETECTION — pick strategy based on current ticker
+// ═══════════════════════════════════════════════════════════════════════════
+sym = syminfo.ticker
+
+is_btc   = str.contains(sym, "BTC")
+is_eth   = str.contains(sym, "ETH")
+is_sol   = str.contains(sym, "SOL")
+is_xau   = str.contains(sym, "XAU") or str.contains(sym, "GOLD")
+is_oil   = str.contains(sym, "CL") or str.contains(sym, "USOIL") or str.contains(sym, "OIL") or str.contains(sym, "WTI")
+
+strategy_name = is_btc ? "ICT KZ+OTE" : is_eth ? "SMC OB+FVG" : is_sol ? "EMA+ATR" : is_xau ? "Sweep+Strike" : is_oil ? "VWAP+OB" : "Universal"
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SESSION / KILLZONE HELPERS
+// ═══════════════════════════════════════════════════════════════════════════
+et_h    = hour(time, "America/New_York")
+et_m    = minute(time, "America/New_York")
+et      = et_h * 100 + et_m
+
+london  = et >= 200  and et < 500
+ny_am   = et >= 700  and et < 1000
+lclose  = et >= 1000 and et < 1200
+ny_pm   = et >= 1330 and et < 1600
+in_kz   = london or ny_am or lclose or ny_pm
+kz_name = london ? "London" : ny_am ? "NY AM" : lclose ? "LDN Close" : ny_pm ? "NY PM" : "-"
+
+cl_window = et >= 900 and et < 1100  // USOIL: 9-11 AM ET
+
+// ═══════════════════════════════════════════════════════════════════════════
+// KILLZONE BACKGROUND (BTC / XAU / universal)
+// ═══════════════════════════════════════════════════════════════════════════
+show_kz = is_btc or is_xau or (not is_eth and not is_sol and not is_oil)
+bgcolor(show_kz and london ? color.new(color.blue,   90) : na, title="London KZ")
+bgcolor(show_kz and ny_am  ? color.new(color.green,  90) : na, title="NY AM KZ")
+bgcolor(show_kz and lclose ? color.new(color.orange, 90) : na, title="LDN Close KZ")
+bgcolor(show_kz and ny_pm  ? color.new(color.purple, 90) : na, title="NY PM KZ")
+bgcolor(is_oil and cl_window ? color.new(color.teal, 90) : na,  title="CL Window")
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// RSI for bias filter (Patch 2)
+// ═══════════════════════════════════════════════════════════════════════════
+rsi14 = ta.rsi(close, 14)
+plot(rsi14, "RSI", display=display.data_window)
+bull_rsi_ok = rsi14 >= 40 and rsi14 <= 60
+bear_rsi_ok = rsi14 >= 40 and rsi14 <= 60
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SHARED: PREV DAY HIGH / LOW
+// ═══════════════════════════════════════════════════════════════════════════
+var float pd_high = na
+var float pd_low  = na
+var float d_high  = high
+var float d_low   = low
+
+if ta.change(time("D")) != 0
+    pd_high := d_high
+    pd_low  := d_low
+    d_high  := high
+    d_low   := low
+else
+    d_high := math.max(d_high, high)
+    d_low  := math.min(d_low,  low)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// STRATEGY 1 – BTC: ICT Killzone + OTE
+// ═══════════════════════════════════════════════════════════════════════════
+plot(is_btc or is_xau ? pd_high : na, "PDH", color=color.new(color.red,  20), linewidth=1, style=plot.style_stepline)
+plot(is_btc or is_xau ? pd_low  : na, "PDL", color=color.new(color.lime, 20), linewidth=1, style=plot.style_stepline)
+
+swept_high = not na(pd_high) and high > pd_high and close < pd_high
+swept_low  = not na(pd_low)  and low  < pd_low  and close > pd_low
+
+var box  ote_box  = na
+var line ote_mid  = na
+var bool ote_live = false
+
+if (is_btc or is_xau) and (swept_high or swept_low)
+    box.delete(ote_box)
+    line.delete(ote_mid)
+    rng     = swept_high ? (high - low) : (high[1] - low)
+    top_ref = swept_high ? high : high[1]
+    bot_ref = swept_high ? low  : low
+    ote_top = swept_high ? top_ref - rng * 0.618 : bot_ref + rng * 0.79
+    ote_bot = swept_high ? top_ref - rng * 0.79  : bot_ref + rng * 0.618
+    mid50   = (ote_top + ote_bot) / 2
+    ote_box := box.new(bar_index, ote_top, bar_index + 40, ote_bot, border_color=color.new(color.yellow, 0), bgcolor=color.new(color.yellow, 78))
+    ote_mid := line.new(bar_index, mid50, bar_index + 40, mid50, color=color.new(color.yellow, 30), style=line.style_dashed)
+    label.new(bar_index + 40, mid50, "OTE 0.618-0.79", style=label.style_label_left, color=color.new(color.yellow, 20), textcolor=color.black, size=size.tiny)
+    ote_live := true
+    lbl = swept_high ? "SWEEP HIGH ↑" : "SWEEP LOW ↓"
+    ypos = swept_high ? high : low
+    sty  = swept_high ? label.style_label_down : label.style_label_up
+    label.new(bar_index, ypos, lbl, style=sty, color=swept_high ? color.red : color.lime, textcolor=color.white, size=size.small)
+
+if ote_live and not na(ote_mid)
+    if (close > line.get_y1(ote_mid) and close[1] < line.get_y1(ote_mid)) or (close < line.get_y1(ote_mid) and close[1] > line.get_y1(ote_mid))
+        ote_live := false
+
+// ═══════════════════════════════════════════════════════════════════════════
+// STRATEGY 2 – ETH: SMC Order Block + FVG
+// ═══════════════════════════════════════════════════════════════════════════
+[h1_h, h1_l] = request.security(syminfo.tickerid, "60", [high, low], lookahead=barmerge.lookahead_off)
+h1_hh = h1_h > h1_h[1] and h1_h[1] > h1_h[2]
+h1_hl = h1_l > h1_l[1] and h1_l[1] > h1_l[2]
+h1_lh = h1_h < h1_h[1] and h1_h[1] < h1_h[2]
+h1_ll = h1_l < h1_l[1] and h1_l[1] < h1_l[2]
+h1_bull = h1_hh and h1_hl
+h1_bear = h1_lh and h1_ll
+
+bull_fvg = low > high[2]
+bear_fvg = high < low[2]
+
+plotshape(bull_fvg, "Bull FVG", shape.circle, location.belowbar, color.new(color.lime, 40), size=size.tiny)
+plotshape(bear_fvg, "Bear FVG", shape.circle, location.abovebar, color.new(color.red,  40), size=size.tiny)
+
+strong_bull_imp = is_eth and close > close[1] * 1.003 and close > open
+strong_bear_imp = is_eth and close < close[1] * 0.997 and close < open
+
+var box[] bull_ob = array.new_box()
+var box[] bear_ob = array.new_box()
+
+if strong_bull_imp
+    for i = 1 to 5
+        if close[i] < open[i]
+            b = box.new(bar_index - i, open[i], bar_index + 40, close[i], border_color=color.new(color.lime, 0), bgcolor=color.new(color.lime, 80))
+            label.new(bar_index + 40, (open[i] + close[i]) / 2, "Bull OB", style=label.style_label_left, color=color.new(color.lime, 20), textcolor=color.black, size=size.tiny)
+            array.push(bull_ob, b)
+            if array.size(bull_ob) > 10
+                box.delete(array.shift(bull_ob))
+            break
+
+if strong_bear_imp
+    for i = 1 to 5
+        if close[i] > open[i]
+            b = box.new(bar_index - i, close[i], bar_index + 40, open[i], border_color=color.new(color.red, 0), bgcolor=color.new(color.red, 80))
+            label.new(bar_index + 40, (close[i] + open[i]) / 2, "Bear OB", style=label.style_label_left, color=color.new(color.red, 20), textcolor=color.white, size=size.tiny)
+            array.push(bear_ob, b)
+            if array.size(bear_ob) > 10
+                box.delete(array.shift(bear_ob))
+            break
+
+// ═══════════════════════════════════════════════════════════════════════════
+// STRATEGY 3 – SOL: Triple EMA Pullback + ATR filter
+// ═══════════════════════════════════════════════════════════════════════════
+ema25  = ta.ema(close, 25)
+ema50  = ta.ema(close, 50)
+ema100 = ta.ema(close, 100)
+
+plot(is_sol ? ema25  : na, "EMA 25",  color=color.new(color.yellow, 0), linewidth=2)
+plot(is_sol ? ema50  : na, "EMA 50",  color=color.new(color.orange, 0), linewidth=2)
+plot(is_sol ? ema100 : na, "EMA 100", color=color.new(color.red,    0), linewidth=2)
+
+sol_bull = ema25 > ema50 and ema50 > ema100 and ema25 - ema25[3] > 0 and ema50 - ema50[3] > 0
+sol_bear = ema25 < ema50 and ema50 < ema100 and ema25 - ema25[3] < 0 and ema50 - ema50[3] < 0
+atr14    = ta.atr(14)
+atr_base = ta.sma(atr14, 3)[1]  // 15min on 5m = 3 bars (Patch 4)
+atr_spike = atr14 >= atr_base * 1.30
+bgcolor(is_sol and not sol_bull and not sol_bear ? color.new(color.gray, 93) : na, title="SOL: EMAs flat")
+bgcolor(is_sol and atr_spike and (sol_bull or sol_bear) ? color.new(color.teal, 90) : na, title="SOL: ATR spike")
+
+// ═══════════════════════════════════════════════════════════════════════════
+// STRATEGY 4 – XAU: Sweep & Strike (session levels already via PDH/PDL)
+// Asia + London session H/L
+// ═══════════════════════════════════════════════════════════════════════════
+is_asia_sess   = et >= 1800 or et < 200
+is_london_sess = et >= 200  and et < 1000
+
+var float asia_hi = na
+var float asia_lo = na
+var float ldn_hi  = na
+var float ldn_lo  = na
+var bool  was_asia_s   = false
+var bool  was_ldn_s    = false
+
+if is_asia_sess and not was_asia_s
+    asia_hi := high
+    asia_lo := low
+else if is_asia_sess
+    asia_hi := math.max(nz(asia_hi, high), high)
+    asia_lo := math.min(nz(asia_lo,  low),  low)
+
+if is_london_sess and not was_ldn_s
+    ldn_hi := high
+    ldn_lo := low
+else if is_london_sess
+    ldn_hi := math.max(nz(ldn_hi, high), high)
+    ldn_lo := math.min(nz(ldn_lo,  low),  low)
+
+was_asia_s := is_asia_sess
+was_ldn_s  := is_london_sess
+
+plot(is_xau ? asia_hi : na, "Asia H", color=color.new(color.blue,   20), linewidth=1, style=plot.style_stepline)
+plot(is_xau ? asia_lo : na, "Asia L", color=color.new(color.blue,   20), linewidth=1, style=plot.style_stepline)
+plot(is_xau ? ldn_hi  : na, "LDN H",  color=color.new(color.orange, 20), linewidth=1, style=plot.style_stepline)
+plot(is_xau ? ldn_lo  : na, "LDN L",  color=color.new(color.orange, 20), linewidth=1, style=plot.style_stepline)
+
+xau_sw_hi = is_xau and (high > nz(asia_hi) and close < nz(asia_hi) or high > nz(ldn_hi) and close < nz(ldn_hi))
+xau_sw_lo = is_xau and (low  < nz(asia_lo) and close > nz(asia_lo) or low  < nz(ldn_lo) and close > nz(ldn_lo))
+
+// ═══════════════════════════════════════════════════════════════════════════
+// STRATEGY 5 – OIL: VWAP + OB Mean Reversion
+// ═══════════════════════════════════════════════════════════════════════════
+var float vwap_n = 0.0
+var float vwap_d = 0.0
+if ta.change(time("D")) != 0
+    vwap_n := 0.0
+    vwap_d := 0.0
+vwap_n += hlc3 * volume
+vwap_d += volume
+vwap_val = vwap_n / vwap_d
+
+upper_ext = vwap_val * 1.005
+lower_ext = vwap_val * 0.995
+ext_high  = close > upper_ext
+ext_low   = close < lower_ext
+
+plot(is_oil ? vwap_val  : na, "VWAP",      color=color.white,              linewidth=2)
+plot(is_oil ? upper_ext : na, "VWAP+0.5%", color=color.new(color.red,  30), linewidth=1, style=plot.style_stepline)
+plot(is_oil ? lower_ext : na, "VWAP-0.5%", color=color.new(color.lime, 30), linewidth=1, style=plot.style_stepline)
+
+is_wed_eia = dayofweek == dayofweek.wednesday and et >= 1030 and et < 1100
+bgcolor(is_oil and is_wed_eia ? color.new(color.purple, 85) : na, title="EIA Window")
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SHARED ENTRY SIGNALS
+// ═══════════════════════════════════════════════════════════════════════════
+pin_bull = (close > open) and ((open - low)  > 1.5 * math.abs(close - open))
+pin_bear = (close < open) and ((high - open) > 1.5 * math.abs(close - open))
+eng_bull  = close > open and close > open[1] and open < close[1]
+eng_bear  = close < open and close < open[1] and open > close[1]
+
+// BTC: ICT OTE entry (Patch 6: gate to OTE zone)
+in_ote_zone = ote_live and not na(ote_box) and close <= box.get_top(ote_box) and close >= box.get_bottom(ote_box)
+btc_long  = is_btc and in_kz and swept_low[1]  and in_ote_zone and (pin_bull or eng_bull)
+btc_short = is_btc and in_kz and swept_high[1] and in_ote_zone and (pin_bear or eng_bear)
+
+// ETH: displacement after OB+FVG
+candle_rng = high - low
+avg_rng    = ta.sma(candle_rng, 14)
+eth_long   = is_eth and in_kz and h1_bull and close > open and candle_rng > avg_rng * 1.5 and bull_fvg[1]  // Patch 7
+eth_short  = is_eth and in_kz and h1_bear and close < open and candle_rng > avg_rng * 1.5 and bear_fvg[1]  // Patch 7
+
+// SOL: EMA pullback + ATR
+sol_touch_bull = is_sol and low <= ema25 and low >= ema50 and sol_bull
+sol_touch_bear = is_sol and high >= ema25 and high <= ema50 and sol_bear
+sol_long  = is_sol and in_kz and sol_bull and atr_spike and sol_touch_bull[1] and (pin_bull or eng_bull)  // Patch 7
+sol_short = is_sol and in_kz and sol_bear and atr_spike and sol_touch_bear[1] and (pin_bear or eng_bear)  // Patch 7
+
+// XAU: reversal candle after sweep
+xau_long  = is_xau and in_kz and xau_sw_lo[1] and (pin_bull or eng_bull)
+xau_short = is_xau and in_kz and xau_sw_hi[1] and (pin_bear or eng_bear)
+
+// OIL: fade to VWAP
+oil_long  = is_oil and cl_window and ext_low  and (pin_bull or eng_bull)
+oil_short = is_oil and cl_window and ext_high and (pin_bear or eng_bear)
+
+long_sig  = btc_long  or eth_long  or sol_long  or xau_long  or oil_long
+short_sig = btc_short or eth_short or sol_short or xau_short or oil_short
+
+plotshape(long_sig,  "LONG",  shape.triangleup,   location.belowbar, color.lime, size=size.normal)
+plotshape(short_sig, "SHORT", shape.triangledown,  location.abovebar, color.red,  size=size.normal)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ENTRY / SL / EXIT — most recent trade (universal for all 5 strategies)
+// SL: 3-bar swing (BTC/ETH/XAU/OIL) or EMA50 (SOL).  Exit: 2R, or VWAP for OIL.
+// ═══════════════════════════════════════════════════════════════════════════
+var float t_entry  = na
+var float t_sl     = na
+var float t_tp     = na
+var bool  t_long   = false
+var bool  t_active = false
+var line  ln_entry = na
+var line  ln_sl    = na
+var line  ln_tp    = na
+var label lb_entry = na
+var label lb_sl    = na
+var label lb_tp    = na
+
+sl_long_default  = math.min(low,  low[1],  low[2])
+sl_short_default = math.max(high, high[1], high[2])
+
+if long_sig
+    t_long   := true
+    t_active := true
+    t_entry  := close
+    t_sl     := is_sol ? ema50 : sl_long_default
+    t_tp     := is_oil ? vwap_val : t_entry + (t_entry - t_sl) * 2
+
+if short_sig
+    t_long   := false
+    t_active := true
+    t_entry  := close
+    t_sl     := is_sol ? ema50 : sl_short_default
+    t_tp     := is_oil ? vwap_val : t_entry - (t_sl - t_entry) * 2
+
+if t_active and not na(t_sl) and not na(t_tp)
+    hit_sl = t_long ? low <= t_sl : high >= t_sl
+    hit_tp = t_long ? high >= t_tp : low <= t_tp
+    if hit_sl or hit_tp
+        t_active := false
+
+if barstate.islast and t_active and not na(t_entry) and not na(t_sl) and not na(t_tp)
+    if not na(ln_entry)
+        line.delete(ln_entry)
+    if not na(ln_sl)
+        line.delete(ln_sl)
+    if not na(ln_tp)
+        line.delete(ln_tp)
+    if not na(lb_entry)
+        label.delete(lb_entry)
+    if not na(lb_sl)
+        label.delete(lb_sl)
+    if not na(lb_tp)
+        label.delete(lb_tp)
+    x1 = bar_index - 30
+    x2 = bar_index + 20
+    ln_entry := line.new(x1, t_entry, x2, t_entry, color=color.new(color.white, 0), width=2)
+    ln_sl    := line.new(x1, t_sl,    x2, t_sl,    color=color.new(color.red,   0), width=2, style=line.style_dashed)
+    ln_tp    := line.new(x1, t_tp,    x2, t_tp,    color=color.new(color.lime,  0), width=2, style=line.style_dashed)
+    lb_entry := label.new(x2, t_entry, "Entry " + str.tostring(t_entry, "#.##"), style=label.style_label_left, color=color.new(color.white, 0), textcolor=color.black, size=size.small)
+    lb_sl    := label.new(x2, t_sl,    "SL "    + str.tostring(t_sl,    "#.##"), style=label.style_label_left, color=color.new(color.red,   0), textcolor=color.white, size=size.small)
+    lb_tp    := label.new(x2, t_tp,    "Exit "  + str.tostring(t_tp,    "#.##"), style=label.style_label_left, color=color.new(color.lime,  0), textcolor=color.white, size=size.small)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LINE LABELS — name each plotted level at the right edge with current price
+// ═══════════════════════════════════════════════════════════════════════════
+var label lbl_pdh    = na
+var label lbl_pdl    = na
+var label lbl_asia_h = na
+var label lbl_asia_l = na
+var label lbl_ldn_h  = na
+var label lbl_ldn_l  = na
+var label lbl_e25    = na
+var label lbl_e50    = na
+var label lbl_e100   = na
+var label lbl_vw     = na
+var label lbl_vw_up  = na
+var label lbl_vw_dn  = na
+
+show_pdhpdl = (is_btc or is_xau) and barstate.islast
+show_sess   = is_xau and barstate.islast
+show_ema    = is_sol and barstate.islast
+show_vwap   = is_oil and barstate.islast
+
+if show_pdhpdl and not na(pd_high)
+    if not na(lbl_pdh)
+        label.delete(lbl_pdh)
+    lbl_pdh := label.new(bar_index + 3, pd_high, "PDH " + str.tostring(pd_high, "#.##"), style=label.style_label_left, color=color.new(color.red, 20), textcolor=color.white, size=size.tiny)
+
+if show_pdhpdl and not na(pd_low)
+    if not na(lbl_pdl)
+        label.delete(lbl_pdl)
+    lbl_pdl := label.new(bar_index + 3, pd_low, "PDL " + str.tostring(pd_low, "#.##"), style=label.style_label_left, color=color.new(color.lime, 20), textcolor=color.white, size=size.tiny)
+
+if show_sess and not na(asia_hi)
+    if not na(lbl_asia_h)
+        label.delete(lbl_asia_h)
+    lbl_asia_h := label.new(bar_index + 3, asia_hi, "Asia H " + str.tostring(asia_hi, "#.##"), style=label.style_label_left, color=color.new(color.blue, 20), textcolor=color.white, size=size.tiny)
+
+if show_sess and not na(asia_lo)
+    if not na(lbl_asia_l)
+        label.delete(lbl_asia_l)
+    lbl_asia_l := label.new(bar_index + 3, asia_lo, "Asia L " + str.tostring(asia_lo, "#.##"), style=label.style_label_left, color=color.new(color.blue, 20), textcolor=color.white, size=size.tiny)
+
+if show_sess and not na(ldn_hi)
+    if not na(lbl_ldn_h)
+        label.delete(lbl_ldn_h)
+    lbl_ldn_h := label.new(bar_index + 3, ldn_hi, "LDN H " + str.tostring(ldn_hi, "#.##"), style=label.style_label_left, color=color.new(color.orange, 20), textcolor=color.white, size=size.tiny)
+
+if show_sess and not na(ldn_lo)
+    if not na(lbl_ldn_l)
+        label.delete(lbl_ldn_l)
+    lbl_ldn_l := label.new(bar_index + 3, ldn_lo, "LDN L " + str.tostring(ldn_lo, "#.##"), style=label.style_label_left, color=color.new(color.orange, 20), textcolor=color.white, size=size.tiny)
+
+if show_ema
+    if not na(lbl_e25)
+        label.delete(lbl_e25)
+    lbl_e25 := label.new(bar_index + 3, ema25, "EMA 25 " + str.tostring(ema25, "#.##"), style=label.style_label_left, color=color.new(color.yellow, 20), textcolor=color.black, size=size.tiny)
+    if not na(lbl_e50)
+        label.delete(lbl_e50)
+    lbl_e50 := label.new(bar_index + 3, ema50, "EMA 50 " + str.tostring(ema50, "#.##"), style=label.style_label_left, color=color.new(color.orange, 20), textcolor=color.white, size=size.tiny)
+    if not na(lbl_e100)
+        label.delete(lbl_e100)
+    lbl_e100 := label.new(bar_index + 3, ema100, "EMA 100 " + str.tostring(ema100, "#.##"), style=label.style_label_left, color=color.new(color.red, 20), textcolor=color.white, size=size.tiny)
+
+if show_vwap
+    if not na(lbl_vw)
+        label.delete(lbl_vw)
+    lbl_vw := label.new(bar_index + 3, vwap_val, "VWAP " + str.tostring(vwap_val, "#.##"), style=label.style_label_left, color=color.new(color.gray, 20), textcolor=color.white, size=size.tiny)
+    if not na(lbl_vw_up)
+        label.delete(lbl_vw_up)
+    lbl_vw_up := label.new(bar_index + 3, upper_ext, "+0.5% " + str.tostring(upper_ext, "#.##"), style=label.style_label_left, color=color.new(color.red, 30), textcolor=color.white, size=size.tiny)
+    if not na(lbl_vw_dn)
+        label.delete(lbl_vw_dn)
+    lbl_vw_dn := label.new(bar_index + 3, lower_ext, "-0.5% " + str.tostring(lower_ext, "#.##"), style=label.style_label_left, color=color.new(color.lime, 30), textcolor=color.white, size=size.tiny)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// DASHBOARD
+// ═══════════════════════════════════════════════════════════════════════════
+var table dash = table.new(position.top_right, 2, 7, bgcolor=color.new(color.black, 65), border_width=1, border_color=color.new(color.gray, 50))
+if barstate.islast
+    dash_col = is_btc ? color.new(color.navy, 40) : is_eth ? color.new(color.teal, 40) : is_sol ? color.new(color.purple, 40) : is_xau ? color.new(color.maroon, 40) : color.new(color.teal, 40)
+    table.cell(dash, 0, 0, strategy_name, bgcolor=dash_col, text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 0, sym,           bgcolor=dash_col, text_color=color.white, text_size=size.small)
+    table.cell(dash, 0, 1, "Killzone",    text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 1, in_kz ? kz_name : "-", text_color=in_kz ? color.lime : color.gray, text_size=size.tiny)
+    table.cell(dash, 0, 2, "H1 Bias",     text_color=color.gray,  text_size=size.tiny)
+    h1txt = h1_bull ? "BULL" : h1_bear ? "BEAR" : "FLAT"
+    table.cell(dash, 1, 2, h1txt, text_color=h1_bull ? color.lime : h1_bear ? color.red : color.gray, text_size=size.tiny)
+    table.cell(dash, 0, 3, "OTE Active",  text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 3, ote_live ? "YES" : "-", text_color=ote_live ? color.yellow : color.gray, text_size=size.tiny)
+    table.cell(dash, 0, 4, is_oil ? "VWAP" : "PDH", text_color=color.gray, text_size=size.tiny)
+    v4 = is_oil ? str.tostring(vwap_val, "#.00") : not na(pd_high) ? str.tostring(pd_high, "#.00") : "-"
+    table.cell(dash, 1, 4, v4, text_color=color.red, text_size=size.tiny)
+    table.cell(dash, 0, 5, is_oil ? "Ext%" : "PDL", text_color=color.gray, text_size=size.tiny)
+    v5 = is_oil ? str.tostring(math.round((close - vwap_val) / vwap_val * 100, 3), "#.000") + "%" : not na(pd_low) ? str.tostring(pd_low, "#.00") : "-"
+    table.cell(dash, 1, 5, v5, text_color=color.lime, text_size=size.tiny)
+    table.cell(dash, 0, 6, is_sol ? "ATR Spike" : is_oil ? "EIA Wed" : "In Window", text_color=color.gray, text_size=size.tiny)
+    v6 = is_sol ? (atr_spike?"YES":"NO") : is_oil ? (is_wed_eia?"ACTIVE":"-") : (in_kz?kz_name:"-")
+    table.cell(dash, 1, 6, v6, text_color=is_sol and atr_spike or is_oil and is_wed_eia or in_kz ? color.lime : color.gray, text_size=size.tiny)
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ════════════════════ MODULE A — LIQUIDITY ENGINE ════════════════════════
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ═══════════════════════════════════════════════════════════════════════════
+// MODULE A — LIQUIDITY ENGINE
+// Detects EQH/EQL, Premium/Discount arrays, Inducement zones, Dealing Range.
+// Exports state via data_window for Modules B and C to consume.
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ─── INPUTS ──────────────────────────────────────────────────────────────────
+grp_pv = "Pivot Detection"
+piv_left  = input.int(5, "Pivot left lookback",  minval=2, group=grp_pv)
+piv_right = input.int(5, "Pivot right lookback", minval=2, group=grp_pv)
+
+grp_eq = "Equal H/L Clusters"
+eq_tol_pct  = input.float(0.10, "Equal H/L tolerance (%)", step=0.05, minval=0.01, group=grp_eq)
+eq_min_pts  = input.int(2, "Min pivots to call it Equal", minval=2, group=grp_eq)
+
+grp_pd = "Premium / Discount Array"
+pd_lookback = input.int(50, "Range lookback (bars)", minval=10, group=grp_pd)
+show_pd     = input.bool(true, "Show P/D zones", group=grp_pd)
+
+grp_ind = "Inducement"
+ind_min_touches = input.int(3, "Min touches before inducement", minval=2, group=grp_ind)
+
+grp_vis = "Display"
+show_eq      = input.bool(true, "Show EQH/EQL lines", group=grp_vis)
+show_swings  = input.bool(true, "Show swing H/L labels", group=grp_vis)
+
+// ─── PIVOT DETECTION ─────────────────────────────────────────────────────────
+ph = ta.pivothigh(high, piv_left, piv_right)
+pl = ta.pivotlow (low,  piv_left, piv_right)
+
+var float[] ph_p = array.new_float()
+var int[]   ph_t = array.new_int()
+var float[] pl_p = array.new_float()
+var int[]   pl_t = array.new_int()
+
+if not na(ph)
+    array.push(ph_p, ph)
+    array.push(ph_t, bar_index[piv_right])
+    if array.size(ph_p) > 30
+        array.shift(ph_p)
+        array.shift(ph_t)
+
+if not na(pl)
+    array.push(pl_p, pl)
+    array.push(pl_t, bar_index[piv_right])
+    if array.size(pl_p) > 30
+        array.shift(pl_p)
+        array.shift(pl_t)
+
+// ─── EQUAL HIGHS / EQUAL LOWS ───────────────────────────────────────────────
+var line[] eqh_lines  = array.new_line()
+var line[] eql_lines  = array.new_line()
+var label[] eqh_lbls  = array.new_label()
+var label[] eql_lbls  = array.new_label()
+
+tol_frac = eq_tol_pct / 100.0
+
+// Count how many of the last N pivots are within tol of the most recent one
+f_count_cluster(float[] arr, float anchor) =>
+    cnt = 0
+    n = array.size(arr)
+    if n > 0
+        for i = 0 to n - 1
+            v = array.get(arr, i)
+            if math.abs(v - anchor) / anchor < tol_frac
+                cnt := cnt + 1
+    cnt
+
+// Average price across the cluster (within tolerance of anchor)
+f_avg_cluster(float[] arr, float anchor) =>
+    total = 0.0
+    cnt = 0
+    n = array.size(arr)
+    if n > 0
+        for i = 0 to n - 1
+            v = array.get(arr, i)
+            if math.abs(v - anchor) / anchor < tol_frac
+                total += v
+                cnt := cnt + 1
+    cnt > 0 ? total / cnt : anchor
+
+// Earliest bar in the cluster
+f_first_bar(float[] arr, int[] times, float anchor) =>
+    earliest = bar_index
+    n = array.size(arr)
+    if n > 0
+        for i = 0 to n - 1
+            v = array.get(arr, i)
+            t = array.get(times, i)
+            if math.abs(v - anchor) / anchor < tol_frac and t < earliest
+                earliest := t
+    earliest
+
+// New pivot high → check cluster
+if not na(ph) and show_eq
+    cnt = f_count_cluster(ph_p, ph)
+    if cnt >= eq_min_pts
+        avg = f_avg_cluster(ph_p, ph)
+        first = f_first_bar(ph_p, ph_t, ph)
+        ln = line.new(first, avg, bar_index + 10, avg, color=color.new(color.red, 0), width=2, style=line.style_dashed)
+        lb = label.new(bar_index + 10, avg, "EQH x" + str.tostring(cnt), style=label.style_label_left, color=color.new(color.red, 20), textcolor=color.white, size=size.small)
+        array.push(eqh_lines, ln)
+        array.push(eqh_lbls, lb)
+        if array.size(eqh_lines) > 5
+            line.delete(array.shift(eqh_lines))
+            label.delete(array.shift(eqh_lbls))
+
+if not na(pl) and show_eq
+    cnt = f_count_cluster(pl_p, pl)
+    if cnt >= eq_min_pts
+        avg = f_avg_cluster(pl_p, pl)
+        first = f_first_bar(pl_p, pl_t, pl)
+        ln = line.new(first, avg, bar_index + 10, avg, color=color.new(color.lime, 0), width=2, style=line.style_dashed)
+        lb = label.new(bar_index + 10, avg, "EQL x" + str.tostring(cnt), style=label.style_label_left, color=color.new(color.lime, 20), textcolor=color.black, size=size.small)
+        array.push(eql_lines, ln)
+        array.push(eql_lbls, lb)
+        if array.size(eql_lines) > 5
+            line.delete(array.shift(eql_lines))
+            label.delete(array.shift(eql_lbls))
+
+// ─── PREMIUM / DISCOUNT ARRAY ───────────────────────────────────────────────
+range_hi  = ta.highest(high, pd_lookback)
+range_lo  = ta.lowest (low,  pd_lookback)
+range_mid = (range_hi + range_lo) / 2
+
+prem_bot = range_mid + (range_hi - range_mid) * 0.382
+disc_top = range_mid - (range_mid - range_lo) * 0.382
+
+var box prem_box = na
+var box disc_box = na
+var box eq_box   = na
+
+if show_pd and barstate.islast
+    box.delete(prem_box)
+    box.delete(disc_box)
+    box.delete(eq_box)
+    prem_box := box.new(bar_index - pd_lookback, range_hi, bar_index + 20, prem_bot, border_color=color.new(color.red, 60), bgcolor=color.new(color.red, 93), text="PREMIUM — sell zone", text_color=color.new(color.red, 0), text_size=size.tiny, text_halign=text.align_right)
+    disc_box := box.new(bar_index - pd_lookback, disc_top, bar_index + 20, range_lo, border_color=color.new(color.lime, 60), bgcolor=color.new(color.lime, 93), text="DISCOUNT — buy zone", text_color=color.new(color.green, 0), text_size=size.tiny, text_halign=text.align_right)
+    eq_box   := box.new(bar_index - pd_lookback, prem_bot, bar_index + 20, disc_top, border_color=color.new(color.gray, 80), bgcolor=color.new(color.gray, 96), text="EQUILIBRIUM", text_color=color.gray, text_size=size.tiny, text_halign=text.align_right)
+
+in_premium     = close > prem_bot
+in_discount    = close < disc_top
+in_equilibrium = not in_premium and not in_discount
+
+// ─── INDUCEMENT (failed breakout of multi-touch level) ──────────────────────
+// Track most recent multi-touched resistance and support
+var float ind_res = na
+var int   ind_res_touches = 0
+var int   ind_res_first   = na
+var float ind_sup = na
+var int   ind_sup_touches = 0
+var int   ind_sup_first   = na
+
+if not na(ph)
+    if na(ind_res) or math.abs(ph - ind_res) / ind_res > tol_frac
+        // New resistance candidate
+        ind_res := ph
+        ind_res_touches := 1
+        ind_res_first := bar_index[piv_right]
+    else
+        // Touch on same resistance
+        ind_res_touches := ind_res_touches + 1
+
+if not na(pl)
+    if na(ind_sup) or math.abs(pl - ind_sup) / ind_sup > tol_frac
+        ind_sup := pl
+        ind_sup_touches := 1
+        ind_sup_first := bar_index[piv_right]
+    else
+        ind_sup_touches := ind_sup_touches + 1
+
+// Inducement: level had ≥ N touches, just got swept, close back inside
+ind_hi_fire = not na(ind_res) and ind_res_touches >= ind_min_touches and high > ind_res and close < ind_res
+ind_lo_fire = not na(ind_sup) and ind_sup_touches >= ind_min_touches and low  < ind_sup and close > ind_sup
+
+plotshape(ind_hi_fire, "Inducement High", shape.xcross,  location.abovebar, color.new(color.orange, 0), size=size.normal, text="IND↑")
+plotshape(ind_lo_fire, "Inducement Low",  shape.xcross,  location.belowbar, color.new(color.aqua, 0),   size=size.normal, text="IND↓")
+
+// Reset touch count after inducement fires (level is "used")
+if ind_hi_fire
+    ind_res_touches := 0
+if ind_lo_fire
+    ind_sup_touches := 0
+
+// ─── DEALING RANGE / LAST CLEAR SWING ───────────────────────────────────────
+var float swing_hi = na
+var float swing_lo = na
+var int   swing_hi_bar = na
+var int   swing_lo_bar = na
+var label lbl_sh = na
+var label lbl_sl = na
+
+if not na(ph)
+    swing_hi := ph
+    swing_hi_bar := bar_index[piv_right]
+
+if not na(pl)
+    swing_lo := pl
+    swing_lo_bar := bar_index[piv_right]
+
+if show_swings and barstate.islast
+    if not na(lbl_sh)
+        label.delete(lbl_sh)
+    if not na(lbl_sl)
+        label.delete(lbl_sl)
+    if not na(swing_hi)
+        lbl_sh := label.new(bar_index + 5, swing_hi, "SH " + str.tostring(swing_hi, "#.##"), style=label.style_label_left, color=color.new(color.maroon, 30), textcolor=color.white, size=size.tiny)
+    if not na(swing_lo)
+        lbl_sl := label.new(bar_index + 5, swing_lo, "SL " + str.tostring(swing_lo, "#.##"), style=label.style_label_left, color=color.new(color.green, 30), textcolor=color.white, size=size.tiny)
+
+// ─── EXPORTS (data_window — consumed by Modules B and C) ────────────────────
+plot(in_premium     ? 1 : 0, "InPremium",      display=display.data_window)
+plot(in_discount    ? 1 : 0, "InDiscount",     display=display.data_window)
+plot(in_equilibrium ? 1 : 0, "InEquilibrium",  display=display.data_window)
+plot(ind_hi_fire    ? 1 : 0, "InducementHi",   display=display.data_window)
+plot(ind_lo_fire    ? 1 : 0, "InducementLo",   display=display.data_window)
+plot(nz(swing_hi, 0),        "SwingHi",        display=display.data_window)
+plot(nz(swing_lo, 0),        "SwingLo",        display=display.data_window)
+plot(range_hi,               "RangeHi",        display=display.data_window)
+plot(range_lo,               "RangeLo",        display=display.data_window)
+plot(range_mid,              "RangeMid",       display=display.data_window)
+plot(nz(ind_res, 0),         "IndResistance",  display=display.data_window)
+plot(nz(ind_sup, 0),         "IndSupport",     display=display.data_window)
+plot(ind_res_touches,        "ResTouchCount",  display=display.data_window)
+plot(ind_sup_touches,        "SupTouchCount",  display=display.data_window)
+
+// ─── DASHBOARD ───────────────────────────────────────────────────────────────
+var table dash_a = table.new(position.bottom_right, 2, 6, bgcolor=color.new(color.black, 65), border_width=1, border_color=color.new(color.gray, 50))
+if barstate.islast
+    table.cell(dash_a, 0, 0, "LIQ ENGINE", bgcolor=color.new(color.navy, 30), text_color=color.white, text_size=size.small)
+    table.cell(dash_a, 1, 0, syminfo.ticker, bgcolor=color.new(color.navy, 30), text_color=color.white, text_size=size.small)
+    table.cell(dash_a, 0, 1, "Range Pos", text_color=color.gray, text_size=size.tiny)
+    pos_txt = in_premium ? "PREMIUM" : in_discount ? "DISCOUNT" : "EQ"
+    pos_col = in_premium ? color.red : in_discount ? color.lime : color.gray
+    table.cell(dash_a, 1, 1, pos_txt, text_color=pos_col, text_size=size.tiny)
+    table.cell(dash_a, 0, 2, "Swing H", text_color=color.gray, text_size=size.tiny)
+    table.cell(dash_a, 1, 2, na(swing_hi) ? "-" : str.tostring(swing_hi, "#.##"), text_color=color.red, text_size=size.tiny)
+    table.cell(dash_a, 0, 3, "Swing L", text_color=color.gray, text_size=size.tiny)
+    table.cell(dash_a, 1, 3, na(swing_lo) ? "-" : str.tostring(swing_lo, "#.##"), text_color=color.lime, text_size=size.tiny)
+    table.cell(dash_a, 0, 4, "Range Mid", text_color=color.gray, text_size=size.tiny)
+    table.cell(dash_a, 1, 4, str.tostring(range_mid, "#.##"), text_color=color.yellow, text_size=size.tiny)
+    table.cell(dash_a, 0, 5, "Last Sweep", text_color=color.gray, text_size=size.tiny)
+    sw_txt = ind_hi_fire ? "IND HI" : ind_lo_fire ? "IND LO" : "-"
+    sw_col = ind_hi_fire ? color.orange : ind_lo_fire ? color.aqua : color.gray
+    table.cell(dash_a, 1, 5, sw_txt, text_color=sw_col, text_size=size.tiny)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ════════════════════ MODULE B — TRAP HUNTER ═════════════════════════════
+// Detects failed breakouts, vacuum spikes, sweep-no-continuation, EOD pins,
+// and stop cluster heat. Each output is consumed as a FILTER on strategy
+// signals — when a trap is active, longs/shorts are suppressed.
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ─── INPUTS (Module B) ───────────────────────────────────────────────────────
+grp_b = "Module B — Trap Hunter"
+fb_lookback     = input.int(20, "Failed-breakout level lookback", minval=5, group=grp_b)
+fb_recover_bars = input.int(3,  "Bars to reclaim after breakout", minval=1, group=grp_b)
+vac_vol_z       = input.float(2.5, "Vacuum spike: volume Z-score", step=0.5, group=grp_b)
+vac_wick_atr    = input.float(1.5, "Vacuum spike: wick/ATR ratio", step=0.25, group=grp_b)
+sweep_volmult   = input.float(2.0, "Sweep-no-cont: volume multiplier", step=0.5, group=grp_b)
+pin_window      = input.int(15, "EOD pin window (min before NY close)", minval=5, group=grp_b)
+show_traps      = input.bool(true, "Show trap markers", group=grp_b)
+
+// ─── 1. FAILED BREAKOUT ──────────────────────────────────────────────────────
+// Definition: price broke above lookback high (or below lookback low),
+// then closed back inside within N bars. Signal opposite of break direction.
+
+fb_high = ta.highest(high[1], fb_lookback)
+fb_low  = ta.lowest (low[1],  fb_lookback)
+
+var int fb_break_up_bar   = na
+var int fb_break_down_bar = na
+
+// Detect break out
+if high > fb_high and na(fb_break_up_bar)
+    fb_break_up_bar := bar_index
+if low < fb_low and na(fb_break_down_bar)
+    fb_break_down_bar := bar_index
+
+// Detect reclaim (close back inside) within fb_recover_bars
+failed_break_up = not na(fb_break_up_bar) and bar_index - fb_break_up_bar <= fb_recover_bars and close < fb_high
+failed_break_dn = not na(fb_break_down_bar) and bar_index - fb_break_down_bar <= fb_recover_bars and close > fb_low
+
+// Reset after fire or timeout
+if failed_break_up or (not na(fb_break_up_bar) and bar_index - fb_break_up_bar > fb_recover_bars)
+    fb_break_up_bar := na
+if failed_break_dn or (not na(fb_break_down_bar) and bar_index - fb_break_down_bar > fb_recover_bars)
+    fb_break_down_bar := na
+
+plotshape(show_traps and failed_break_up, "Failed Break ↑ (short bias)", shape.labeldown, location.abovebar, color.new(color.fuchsia, 0), text="TRAP↑", textcolor=color.white, size=size.small)
+plotshape(show_traps and failed_break_dn, "Failed Break ↓ (long bias)",  shape.labelup,   location.belowbar, color.new(color.yellow, 0),  text="TRAP↓", textcolor=color.black, size=size.small)
+
+// ─── 2. VACUUM SPIKE (low-liquidity stop run) ────────────────────────────────
+// Definition: huge wick + outsized volume + immediate reversal back into body.
+// Signals stop cluster was hit.
+
+atr20      = ta.atr(20)
+vol_mean   = ta.sma(volume, 20)
+vol_sd     = ta.stdev(volume, 20)
+vol_z      = vol_sd > 0 ? (volume - vol_mean) / vol_sd : 0
+
+upper_wick = high - math.max(open, close)
+lower_wick = math.min(open, close) - low
+body       = math.abs(close - open)
+
+vac_up = vol_z > vac_vol_z and upper_wick > atr20 * vac_wick_atr and upper_wick > body * 2 and close < open
+vac_dn = vol_z > vac_vol_z and lower_wick > atr20 * vac_wick_atr and lower_wick > body * 2 and close > open
+
+plotshape(show_traps and vac_up, "Vacuum spike up", shape.triangledown, location.abovebar, color.new(color.purple, 0), text="VAC", textcolor=color.white, size=size.small)
+plotshape(show_traps and vac_dn, "Vacuum spike dn", shape.triangleup,   location.belowbar, color.new(color.purple, 0), text="VAC", textcolor=color.white, size=size.small)
+
+// ─── 3. SWEEP NO CONTINUATION ───────────────────────────────────────────────
+// Detect: prior bar swept a high (or low) with volume spike, current bar
+// failed to continue — i.e., reversed back the other way.
+
+prev_swept_hi = high[1] > high[2] and high[1] > high[3] and volume[1] > vol_mean * sweep_volmult
+prev_swept_lo = low[1]  < low[2]  and low[1]  < low[3]  and volume[1] > vol_mean * sweep_volmult
+
+sweep_fail_up = prev_swept_hi and close < open and close < open[1]
+sweep_fail_dn = prev_swept_lo and close > open and close > open[1]
+
+plotshape(show_traps and sweep_fail_up, "Sweep no-cont ↑", shape.diamond, location.abovebar, color.new(color.maroon, 0), text="SwF", textcolor=color.white, size=size.small)
+plotshape(show_traps and sweep_fail_dn, "Sweep no-cont ↓", shape.diamond, location.belowbar, color.new(color.olive, 0),  text="SwF", textcolor=color.white, size=size.small)
+
+// ─── 4. END-OF-DAY PIN (last N min of NY session) ───────────────────────────
+// NY close: 16:00 ET. Watch [16:00 - pin_window, 16:00].
+ny_close_h  = 16
+ny_close_m  = 0
+mins_to_close = (ny_close_h * 60 + ny_close_m) - (et_h * 60 + et_m)
+eod_window = mins_to_close > 0 and mins_to_close <= pin_window
+
+bgcolor(show_traps and eod_window ? color.new(color.gray, 88) : na, title="EOD pin window")
+
+// ─── 5. STOP CLUSTER HEAT MAP ───────────────────────────────────────────────
+// Approximate likely stop zones: above recent swing highs, below swing lows,
+// at round numbers, equal H/L (from Module A IND outputs).
+// Show as horizontal dotted lines on the chart.
+
+var line stop_zone_hi = na
+var line stop_zone_lo = na
+var label stop_lbl_hi = na
+var label stop_lbl_lo = na
+
+// Approximate stop zone = SwingHi + 0.1×ATR (buy stops above), SwingLo − 0.1×ATR (sell stops below)
+stop_hi_lvl = nz(swing_hi, high) + atr20 * 0.1
+stop_lo_lvl = nz(swing_lo, low)  - atr20 * 0.1
+
+if show_traps and barstate.islast
+    line.delete(stop_zone_hi)
+    line.delete(stop_zone_lo)
+    label.delete(stop_lbl_hi)
+    label.delete(stop_lbl_lo)
+    stop_zone_hi := line.new(bar_index - 30, stop_hi_lvl, bar_index + 20, stop_hi_lvl, color=color.new(color.red, 70), style=line.style_dotted, width=1)
+    stop_zone_lo := line.new(bar_index - 30, stop_lo_lvl, bar_index + 20, stop_lo_lvl, color=color.new(color.lime, 70), style=line.style_dotted, width=1)
+    stop_lbl_hi  := label.new(bar_index + 20, stop_hi_lvl, "⚠ buy stops", style=label.style_label_left, color=color.new(color.red, 60), textcolor=color.white, size=size.tiny)
+    stop_lbl_lo  := label.new(bar_index + 20, stop_lo_lvl, "⚠ sell stops", style=label.style_label_left, color=color.new(color.lime, 60), textcolor=color.black, size=size.tiny)
+
+// ─── AGGREGATE TRAP FLAGS (consumed by strategy signals) ────────────────────
+// trap_active_up = any pattern suggesting upside is trap → suppress longs
+// trap_active_dn = any pattern suggesting downside is trap → suppress shorts
+trap_active_up = failed_break_up or vac_up or sweep_fail_up or eod_window
+trap_active_dn = failed_break_dn or vac_dn or sweep_fail_dn or eod_window
+
+// ─── EXPORTS ─────────────────────────────────────────────────────────────────
+plot(failed_break_up ? 1 : 0, "FailedBreakUp",  display=display.data_window)
+plot(failed_break_dn ? 1 : 0, "FailedBreakDn",  display=display.data_window)
+plot(vac_up          ? 1 : 0, "VacuumUp",       display=display.data_window)
+plot(vac_dn          ? 1 : 0, "VacuumDn",       display=display.data_window)
+plot(sweep_fail_up   ? 1 : 0, "SweepFailUp",    display=display.data_window)
+plot(sweep_fail_dn   ? 1 : 0, "SweepFailDn",    display=display.data_window)
+plot(eod_window      ? 1 : 0, "EodPinWindow",   display=display.data_window)
+plot(trap_active_up  ? 1 : 0, "TrapActiveUp",   display=display.data_window)
+plot(trap_active_dn  ? 1 : 0, "TrapActiveDn",   display=display.data_window)
+plot(vol_z,                   "VolumeZ",        display=display.data_window)
+plot(stop_hi_lvl,             "BuyStopZone",    display=display.data_window)
+plot(stop_lo_lvl,             "SellStopZone",   display=display.data_window)
+
+// ─── DASHBOARD CELL FOR MODULE B (appended to existing dash) ────────────────
+// Will be merged into the main suite dashboard rather than its own.
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ════════ MODULE B WIRING — apply trap suppression to strategy signals ═════
+// ═══════════════════════════════════════════════════════════════════════════
+long_sig_filtered  = long_sig  and not trap_active_up
+short_sig_filtered = short_sig and not trap_active_dn
+plotshape(long_sig_filtered,  "LONG (trap-filtered)",  shape.triangleup,   location.belowbar, color.new(color.lime, 0), text="L✓", textcolor=color.black, size=size.normal)
+plotshape(short_sig_filtered, "SHORT (trap-filtered)", shape.triangledown, location.abovebar, color.new(color.red, 0),  text="S✓", textcolor=color.white, size=size.normal)
+plot(long_sig_filtered  ? 1 : 0, "LONG_filtered",  display=display.data_window)
+plot(short_sig_filtered ? 1 : 0, "SHORT_filtered", display=display.data_window)

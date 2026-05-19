@@ -1,0 +1,136 @@
+﻿//@version=6
+indicator("Sweep & Strike + OB/FVG [Rules]", overlay=true, max_lines_count=200, max_boxes_count=100, max_labels_count=100)
+
+// ── Session H/L tracking ───────────────────────────────────────────────────
+// Track Asia (6pm-2am ET), London (2am-10am ET), NY (7am-4pm ET) session H/L
+et_h = hour(time, "America/New_York")
+et_m = minute(time, "America/New_York")
+et   = et_h * 100 + et_m
+
+is_asia   = et >= 1800 or et < 200
+is_london = et >= 200  and et < 1000
+is_ny     = et >= 700  and et < 1600
+in_kz     = (et >= 200 and et < 500) or (et >= 700 and et < 1000)
+
+// Track session H/L
+var float asia_high   = na
+var float asia_low    = na
+var float london_high = na
+var float london_low  = na
+
+var bool  was_asia   = false
+var bool  was_london = false
+
+new_asia_session   = is_asia   and not was_asia
+new_london_session = is_london and not was_london
+
+if new_asia_session
+    asia_high := high
+    asia_low  := low
+else if is_asia
+    asia_high := math.max(nz(asia_high, high), high)
+    asia_low  := math.min(nz(asia_low,  low),  low)
+
+if new_london_session
+    london_high := high
+    london_low  := low
+else if is_london
+    london_high := math.max(nz(london_high, high), high)
+    london_low  := math.min(nz(london_low,  low),  low)
+
+was_asia   := is_asia
+was_london := is_london
+
+// Plot session levels
+plot(asia_high,   "Asia High",   color=color.new(color.blue,   20), linewidth=1, style=plot.style_stepline)
+plot(asia_low,    "Asia Low",    color=color.new(color.blue,   20), linewidth=1, style=plot.style_stepline)
+plot(london_high, "London High", color=color.new(color.orange, 20), linewidth=1, style=plot.style_stepline)
+plot(london_low,  "London Low",  color=color.new(color.orange, 20), linewidth=1, style=plot.style_stepline)
+
+// ── Sweep detection ────────────────────────────────────────────────────────
+// Sweep = price pierces session level by a few ticks then reverses
+swept_asia_high   = not na(asia_high)   and high > asia_high   and close < asia_high
+swept_asia_low    = not na(asia_low)    and low  < asia_low    and close > asia_low
+swept_london_high = not na(london_high) and high > london_high and close < london_high
+swept_london_low  = not na(london_low)  and low  < london_low  and close > london_low
+
+any_sweep_high = swept_asia_high or swept_london_high
+any_sweep_low  = swept_asia_low  or swept_london_low
+
+// ── FVG detection ─────────────────────────────────────────────────────────
+bull_fvg = low > high[2]
+bear_fvg = high < low[2]
+
+// ── OB detection at sweep ─────────────────────────────────────────────────
+var box[] sweep_ob_boxes = array.new_box()
+
+if any_sweep_high
+    sweep_level = swept_asia_high ? asia_high : london_high
+    lbl = swept_asia_high ? "Asia H Sweep" : "LDN H Sweep"
+    label.new(bar_index, high, lbl, style=label.style_label_down, color=color.red, textcolor=color.white, size=size.small)
+    // Mark OB: last bullish candle before this sweep
+    for i = 1 to 5
+        if close[i] > open[i]
+            b = box.new(bar_index - i, close[i], bar_index + 30, open[i],
+                        border_color=color.new(color.red, 20),
+                        bgcolor=color.new(color.red, 78))
+            array.push(sweep_ob_boxes, b)
+            if array.size(sweep_ob_boxes) > 20
+                box.delete(array.shift(sweep_ob_boxes))
+            break
+
+if any_sweep_low
+    sweep_level = swept_asia_low ? asia_low : london_low
+    lbl = swept_asia_low ? "Asia L Sweep" : "LDN L Sweep"
+    label.new(bar_index, low, lbl, style=label.style_label_up, color=color.lime, textcolor=color.white, size=size.small)
+    for i = 1 to 5
+        if close[i] < open[i]
+            b = box.new(bar_index - i, open[i], bar_index + 30, close[i],
+                        border_color=color.new(color.lime, 20),
+                        bgcolor=color.new(color.lime, 78))
+            array.push(sweep_ob_boxes, b)
+            if array.size(sweep_ob_boxes) > 20
+                box.delete(array.shift(sweep_ob_boxes))
+            break
+
+// ── FVG at sweep highlight ────────────────────────────────────────────────
+sweep_fvg_bull = any_sweep_low[1]  and bull_fvg
+sweep_fvg_bear = any_sweep_high[1] and bear_fvg
+
+if sweep_fvg_bull
+    box.new(bar_index - 2, low, bar_index + 20, high[2],
+            border_color=color.new(color.lime, 0), bgcolor=color.new(color.lime, 70), border_width=2)
+if sweep_fvg_bear
+    box.new(bar_index - 2, low[2], bar_index + 20, high,
+            border_color=color.new(color.red, 0), bgcolor=color.new(color.red, 70), border_width=2)
+
+// ── Entry signal: reversal candle at sweep ────────────────────────────────
+pin_bull = (close > open) and ((open - low)  > 1.5 * math.abs(close - open))
+pin_bear = (close < open) and ((high - open) > 1.5 * math.abs(close - open))
+eng_bull  = close > open and close > open[1] and open < close[1]
+eng_bear  = close < open and close < open[1] and open > close[1]
+
+long_sig  = in_kz and any_sweep_low[1]  and (pin_bull or eng_bull)
+short_sig = in_kz and any_sweep_high[1] and (pin_bear or eng_bear)
+
+plotshape(long_sig,  "Long",  shape.triangleup,   location.belowbar, color.lime, size=size.normal)
+plotshape(short_sig, "Short", shape.triangledown,  location.abovebar, color.red,  size=size.normal)
+
+// Killzone background
+bgcolor(in_kz ? color.new(color.green, 92) : na, title="Killzone")
+
+// ── Dashboard ──────────────────────────────────────────────────────────────
+var table dash = table.new(position.top_right, 2, 6, bgcolor=color.new(color.black, 65), border_width=1, border_color=color.new(color.gray,50))
+if barstate.islast
+    table.cell(dash, 0, 0, "Sweep & Strike", bgcolor=color.new(color.maroon,40), text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 0, "",               bgcolor=color.new(color.maroon,40), text_color=color.white, text_size=size.small)
+    table.cell(dash, 0, 1, "In KZ",          text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 1, in_kz ? "YES" : "NO", text_color=in_kz ? color.green : color.gray, text_size=size.tiny)
+    table.cell(dash, 0, 2, "Asia H",         text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 2, not na(asia_high)   ? str.tostring(asia_high,   "#.00") : "-", text_color=color.blue,   text_size=size.tiny)
+    table.cell(dash, 0, 3, "Asia L",          text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 3, not na(asia_low)    ? str.tostring(asia_low,    "#.00") : "-", text_color=color.blue,   text_size=size.tiny)
+    table.cell(dash, 0, 4, "London H",        text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 4, not na(london_high) ? str.tostring(london_high, "#.00") : "-", text_color=color.orange, text_size=size.tiny)
+    table.cell(dash, 0, 5, "London L",        text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 5, not na(london_low)  ? str.tostring(london_low,  "#.00") : "-", text_color=color.orange, text_size=size.tiny)

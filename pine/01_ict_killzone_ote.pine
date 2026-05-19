@@ -1,0 +1,104 @@
+﻿//@version=6
+indicator("ICT Killzone + OTE [Rules]", overlay=true, max_lines_count=200, max_boxes_count=50, max_labels_count=100)
+
+// ── Session detection (ET) ─────────────────────────────────────────────────
+et_h = hour(time, "America/New_York")
+et_m = minute(time, "America/New_York")
+et   = et_h * 100 + et_m
+
+london  = et >= 200  and et < 500
+ny_am   = et >= 700  and et < 1000
+lclose  = et >= 1000 and et < 1200
+ny_pm   = et >= 1330 and et < 1600
+in_kz   = london or ny_am or lclose or ny_pm
+kz_name = london ? "London" : ny_am ? "NY AM" : lclose ? "LDN Close" : ny_pm ? "NY PM" : "-"
+
+bgcolor(london ? color.new(color.blue,   88) : na, title="London Open KZ")
+bgcolor(ny_am  ? color.new(color.green,  88) : na, title="NY AM KZ")
+bgcolor(lclose ? color.new(color.orange, 88) : na, title="London Close KZ")
+bgcolor(ny_pm  ? color.new(color.purple, 88) : na, title="NY PM KZ")
+
+// ── Previous Day High / Low (liquidity) ────────────────────────────────────
+var float pd_high = na
+var float pd_low  = na
+var float d_high  = high
+var float d_low   = low
+
+new_day = ta.change(time("D")) != 0
+if new_day
+    pd_high := d_high
+    pd_low  := d_low
+    d_high  := high
+    d_low   := low
+else
+    d_high := math.max(d_high, high)
+    d_low  := math.min(d_low,  low)
+
+plot(pd_high, "PDH", color=color.new(color.red,   20), linewidth=1, style=plot.style_stepline)
+plot(pd_low,  "PDL", color=color.new(color.lime,  20), linewidth=1, style=plot.style_stepline)
+
+// ── Sweep detection ────────────────────────────────────────────────────────
+swept_high = not na(pd_high) and high > pd_high and close < pd_high
+swept_low  = not na(pd_low)  and low  < pd_low  and close > pd_low
+
+// ── OTE zone on sweep ─────────────────────────────────────────────────────
+// Bearish sweep: price ran above PDH then closed below → look for short at 61.8–79% retrace
+// Bullish sweep: price ran below PDL then closed above → look for long  at 61.8–79% retrace
+var box  ote_box  = na
+var line ote_mid  = na
+var bool ote_live = false
+
+if swept_high or swept_low
+    box.delete(ote_box)
+    line.delete(ote_mid)
+    rng      = swept_high ? (high - low) : (high[1] - low)
+    top_ref  = swept_high ? high : high[1]
+    bot_ref  = swept_high ? low  : low
+    ote_top  = swept_high ? top_ref - rng * 0.618 : bot_ref + rng * 0.79
+    ote_bot  = swept_high ? top_ref - rng * 0.79  : bot_ref + rng * 0.618
+    mid50    = (ote_top + ote_bot) / 2
+    ote_box := box.new(bar_index, ote_top, bar_index + 40, ote_bot,
+                       border_color=color.new(color.yellow, 0),
+                       bgcolor=color.new(color.yellow, 75))
+    ote_mid := line.new(bar_index, mid50, bar_index + 40, mid50,
+                        color=color.new(color.yellow, 30), style=line.style_dashed, width=1)
+    ote_live := true
+    col  = swept_high ? color.red : color.lime
+    dir  = swept_high ? "SWEEP HIGH ↑" : "SWEEP LOW ↓"
+    ypos = swept_high ? high : low
+    sty  = swept_high ? label.style_label_down : label.style_label_up
+    label.new(bar_index, ypos, dir, style=sty, color=col, textcolor=color.white, size=size.small)
+
+// Deactivate OTE box once price closes through the 50% level
+if ote_live and not na(ote_mid)
+    mid_price = line.get_y1(ote_mid)
+    if (close > mid_price and close[1] < mid_price) or (close < mid_price and close[1] > mid_price)
+        ote_live := false
+
+// ── Entry signals ──────────────────────────────────────────────────────────
+pin_bull = (close > open) and ((open - low)  > 2 * math.abs(close - open))
+pin_bear = (close < open) and ((high - open) > 2 * math.abs(close - open))
+eng_bull = close > open and close > open[1] and open < close[1]
+eng_bear = close < open and close < open[1] and open > close[1]
+
+long_sig  = in_kz and swept_low[1]  and (pin_bull or eng_bull)
+short_sig = in_kz and swept_high[1] and (pin_bear or eng_bear)
+
+plotshape(long_sig,  "Long",  shape.triangleup,   location.belowbar, color.lime,  size=size.small)
+plotshape(short_sig, "Short", shape.triangledown,  location.abovebar, color.red,   size=size.small)
+
+// ── Dashboard ──────────────────────────────────────────────────────────────
+var table dash = table.new(position.top_right, 2, 6, bgcolor=color.new(color.black, 65), border_width=1, border_color=color.new(color.gray,50))
+if barstate.islast
+    table.cell(dash, 0, 0, "ICT KZ+OTE",  bgcolor=color.new(color.navy,40), text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 0, "",             bgcolor=color.new(color.navy,40), text_color=color.white, text_size=size.small)
+    table.cell(dash, 0, 1, "Killzone",     text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 1, in_kz ? kz_name : "-", text_color=in_kz ? color.green : color.gray, text_size=size.tiny)
+    table.cell(dash, 0, 2, "PDH",          text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 2, not na(pd_high) ? str.tostring(pd_high, "#.00") : "-", text_color=color.red,  text_size=size.tiny)
+    table.cell(dash, 0, 3, "PDL",          text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 3, not na(pd_low)  ? str.tostring(pd_low,  "#.00") : "-", text_color=color.lime, text_size=size.tiny)
+    table.cell(dash, 0, 4, "OTE Zone",     text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 4, ote_live ? "ACTIVE" : "-", text_color=ote_live ? color.yellow : color.gray, text_size=size.tiny)
+    table.cell(dash, 0, 5, "Skip News?",   text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 5, "15m rule",     text_color=color.orange, text_size=size.tiny)

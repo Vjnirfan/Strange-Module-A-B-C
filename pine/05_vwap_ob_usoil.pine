@@ -1,0 +1,119 @@
+﻿//@version=6
+indicator("VWAP + OB Mean Reversion [Rules]", overlay=true, max_boxes_count=100, max_lines_count=50, max_labels_count=50)
+
+// ── Inputs ─────────────────────────────────────────────────────────────────
+ext_pct     = input.float(0.5,  "Extension % from VWAP", step=0.05)
+ob_lookback = input.int(5,      "OB Lookback Bars",       minval=1, maxval=20)
+
+// ── Trading window: 9:00–11:00 AM ET ──────────────────────────────────────
+et_h = hour(time, "America/New_York")
+et_m = minute(time, "America/New_York")
+et   = et_h * 100 + et_m
+in_window = et >= 900 and et < 1100
+bgcolor(in_window ? color.new(color.teal, 90) : na, title="CL Trade Window")
+
+// ── Anchored VWAP (reset each day) ────────────────────────────────────────
+var float vwap_num = 0.0
+var float vwap_den = 0.0
+var float vwap_val = na
+
+new_day = ta.change(time("D")) != 0
+if new_day
+    vwap_num := 0.0
+    vwap_den := 0.0
+
+vwap_num += hlc3 * volume
+vwap_den += volume
+vwap_val := vwap_num / vwap_den
+
+plot(vwap_val, "VWAP", color=color.new(color.white, 0), linewidth=2)
+
+// ── Extension bands ────────────────────────────────────────────────────────
+upper_ext = vwap_val * (1 + ext_pct / 100)
+lower_ext = vwap_val * (1 - ext_pct / 100)
+
+plot(upper_ext, "VWAP +0.5%", color=color.new(color.red,  30), linewidth=1, style=plot.style_stepline)
+plot(lower_ext, "VWAP -0.5%", color=color.new(color.lime, 30), linewidth=1, style=plot.style_stepline)
+
+// ── Price extended from VWAP ───────────────────────────────────────────────
+extended_high = close > upper_ext
+extended_low  = close < lower_ext
+
+// ── Order Block detection ─────────────────────────────────────────────────
+atr14       = ta.atr(14)
+strong_bull = close > open and (close - open) > atr14 * 0.5
+strong_bear = close < open and (open - close) > atr14 * 0.5
+
+var box[] bull_ob_boxes = array.new_box()
+var box[] bear_ob_boxes = array.new_box()
+
+// Bearish OB above VWAP: last bullish candle before extension higher → fade back to VWAP
+if strong_bull and extended_high[1]
+    for i = 1 to ob_lookback
+        if close[i] > open[i]
+            b = box.new(bar_index - i, close[i], bar_index + 30, open[i],
+                        border_color=color.new(color.red, 0),
+                        bgcolor=color.new(color.red, 78))
+            label.new(bar_index - i, close[i], "OB↓", style=label.style_label_up,
+                      color=color.new(color.red, 50), textcolor=color.white, size=size.tiny)
+            array.push(bear_ob_boxes, b)
+            if array.size(bear_ob_boxes) > 10
+                box.delete(array.shift(bear_ob_boxes))
+            break
+
+// Bullish OB below VWAP: last bearish candle before extension lower → fade back to VWAP
+if strong_bear and extended_low[1]
+    for i = 1 to ob_lookback
+        if close[i] < open[i]
+            b = box.new(bar_index - i, open[i], bar_index + 30, close[i],
+                        border_color=color.new(color.lime, 0),
+                        bgcolor=color.new(color.lime, 78))
+            label.new(bar_index - i, open[i], "OB↑", style=label.style_label_down,
+                      color=color.new(color.lime, 50), textcolor=color.white, size=size.tiny)
+            array.push(bull_ob_boxes, b)
+            if array.size(bull_ob_boxes) > 10
+                box.delete(array.shift(bull_ob_boxes))
+            break
+
+// ── Rejection candle at OB ────────────────────────────────────────────────
+pin_bull = (close > open) and ((open - low)  > 1.5 * math.abs(close - open))
+pin_bear = (close < open) and ((high - open) > 1.5 * math.abs(close - open))
+eng_bull  = close > open and close > open[1] and open < close[1]
+eng_bear  = close < open and close < open[1] and open > close[1]
+
+// Entry: in window + extended + rejection candle (mean reversion back to VWAP)
+long_sig  = in_window and extended_low  and (pin_bull or eng_bull)
+short_sig = in_window and extended_high and (pin_bear or eng_bear)
+
+plotshape(long_sig,  "Long  (Fade to VWAP)", shape.triangleup,   location.belowbar, color.lime, size=size.normal)
+plotshape(short_sig, "Short (Fade to VWAP)", shape.triangledown,  location.abovebar, color.red,  size=size.normal)
+
+// EIA Wednesday highlight (10:30 AM ET)
+is_wednesday    = dayofweek == dayofweek.wednesday
+eia_window      = is_wednesday and et >= 1030 and et < 1100
+bgcolor(eia_window ? color.new(color.purple, 85) : na, title="EIA Window")
+
+// Skip zone: price near VWAP (no extension)
+near_vwap = math.abs(close - vwap_val) / vwap_val * 100 < ext_pct * 0.5
+bgcolor(near_vwap and in_window ? color.new(color.gray, 93) : na, title="Near VWAP - Skip")
+
+// ── Dashboard ──────────────────────────────────────────────────────────────
+ext_pct_live = math.round((close - vwap_val) / vwap_val * 100, 3)
+
+var table dash = table.new(position.top_right, 2, 7, bgcolor=color.new(color.black, 65), border_width=1, border_color=color.new(color.gray,50))
+if barstate.islast
+    table.cell(dash, 0, 0, "VWAP+OB Reversion", bgcolor=color.new(color.teal,40), text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 0, "",                   bgcolor=color.new(color.teal,40), text_color=color.white, text_size=size.small)
+    table.cell(dash, 0, 1, "In Window (9-11 ET)", text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 1, in_window ? "YES ✓" : "NO", text_color=in_window ? color.lime : color.gray, text_size=size.tiny)
+    table.cell(dash, 0, 2, "VWAP",                text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 2, str.tostring(vwap_val, "#.00"), text_color=color.white, text_size=size.tiny)
+    table.cell(dash, 0, 3, "Extension",            text_color=color.gray,  text_size=size.tiny)
+    ext_col = extended_high ? color.red : extended_low ? color.lime : color.gray
+    table.cell(dash, 1, 3, str.tostring(ext_pct_live, "#.000") + "%", text_color=ext_col, text_size=size.tiny)
+    table.cell(dash, 0, 4, "Upper Band",           text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 4, str.tostring(upper_ext, "#.00"), text_color=color.red,  text_size=size.tiny)
+    table.cell(dash, 0, 5, "Lower Band",           text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 5, str.tostring(lower_ext, "#.00"), text_color=color.lime, text_size=size.tiny)
+    table.cell(dash, 0, 6, "EIA Wed 10:30",        text_color=color.orange, text_size=size.tiny)
+    table.cell(dash, 1, 6, eia_window ? "ACTIVE" : "-", text_color=eia_window ? color.purple : color.gray, text_size=size.tiny)

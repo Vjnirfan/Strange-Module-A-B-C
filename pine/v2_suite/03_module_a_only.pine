@@ -1,0 +1,248 @@
+//@version=6
+indicator("Liquidity Engine [Module A]", "LiqEng", overlay=true, max_lines_count=500, max_boxes_count=500, max_labels_count=500)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// MODULE A — LIQUIDITY ENGINE
+// Detects EQH/EQL, Premium/Discount arrays, Inducement zones, Dealing Range.
+// Exports state via data_window for Modules B and C to consume.
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ─── INPUTS ──────────────────────────────────────────────────────────────────
+grp_pv = "Pivot Detection"
+piv_left  = input.int(5, "Pivot left lookback",  minval=2, group=grp_pv)
+piv_right = input.int(5, "Pivot right lookback", minval=2, group=grp_pv)
+
+grp_eq = "Equal H/L Clusters"
+eq_tol_pct  = input.float(0.10, "Equal H/L tolerance (%)", step=0.05, minval=0.01, group=grp_eq)
+eq_min_pts  = input.int(2, "Min pivots to call it Equal", minval=2, group=grp_eq)
+
+grp_pd = "Premium / Discount Array"
+pd_lookback = input.int(50, "Range lookback (bars)", minval=10, group=grp_pd)
+show_pd     = input.bool(true, "Show P/D zones", group=grp_pd)
+
+grp_ind = "Inducement"
+ind_min_touches = input.int(3, "Min touches before inducement", minval=2, group=grp_ind)
+
+grp_vis = "Display"
+show_eq      = input.bool(true, "Show EQH/EQL lines", group=grp_vis)
+show_swings  = input.bool(true, "Show swing H/L labels", group=grp_vis)
+
+// ─── PIVOT DETECTION ─────────────────────────────────────────────────────────
+ph = ta.pivothigh(high, piv_left, piv_right)
+pl = ta.pivotlow (low,  piv_left, piv_right)
+
+var float[] ph_p = array.new_float()
+var int[]   ph_t = array.new_int()
+var float[] pl_p = array.new_float()
+var int[]   pl_t = array.new_int()
+
+if not na(ph)
+    array.push(ph_p, ph)
+    array.push(ph_t, bar_index[piv_right])
+    if array.size(ph_p) > 30
+        array.shift(ph_p)
+        array.shift(ph_t)
+
+if not na(pl)
+    array.push(pl_p, pl)
+    array.push(pl_t, bar_index[piv_right])
+    if array.size(pl_p) > 30
+        array.shift(pl_p)
+        array.shift(pl_t)
+
+// ─── EQUAL HIGHS / EQUAL LOWS ───────────────────────────────────────────────
+var line[] eqh_lines  = array.new_line()
+var line[] eql_lines  = array.new_line()
+var label[] eqh_lbls  = array.new_label()
+var label[] eql_lbls  = array.new_label()
+
+tol_frac = eq_tol_pct / 100.0
+
+// Count how many of the last N pivots are within tol of the most recent one
+f_count_cluster(float[] arr, float anchor) =>
+    cnt = 0
+    n = array.size(arr)
+    if n > 0
+        for i = 0 to n - 1
+            v = array.get(arr, i)
+            if math.abs(v - anchor) / anchor < tol_frac
+                cnt := cnt + 1
+    cnt
+
+// Average price across the cluster (within tolerance of anchor)
+f_avg_cluster(float[] arr, float anchor) =>
+    total = 0.0
+    cnt = 0
+    n = array.size(arr)
+    if n > 0
+        for i = 0 to n - 1
+            v = array.get(arr, i)
+            if math.abs(v - anchor) / anchor < tol_frac
+                total += v
+                cnt := cnt + 1
+    cnt > 0 ? total / cnt : anchor
+
+// Earliest bar in the cluster
+f_first_bar(float[] arr, int[] times, float anchor) =>
+    earliest = bar_index
+    n = array.size(arr)
+    if n > 0
+        for i = 0 to n - 1
+            v = array.get(arr, i)
+            t = array.get(times, i)
+            if math.abs(v - anchor) / anchor < tol_frac and t < earliest
+                earliest := t
+    earliest
+
+// New pivot high → check cluster
+if not na(ph) and show_eq
+    cnt = f_count_cluster(ph_p, ph)
+    if cnt >= eq_min_pts
+        avg = f_avg_cluster(ph_p, ph)
+        first = f_first_bar(ph_p, ph_t, ph)
+        ln = line.new(first, avg, bar_index + 10, avg, color=color.new(color.red, 0), width=2, style=line.style_dashed)
+        lb = label.new(bar_index + 10, avg, "EQH x" + str.tostring(cnt), style=label.style_label_left, color=color.new(color.red, 20), textcolor=color.white, size=size.small)
+        array.push(eqh_lines, ln)
+        array.push(eqh_lbls, lb)
+        if array.size(eqh_lines) > 5
+            line.delete(array.shift(eqh_lines))
+            label.delete(array.shift(eqh_lbls))
+
+if not na(pl) and show_eq
+    cnt = f_count_cluster(pl_p, pl)
+    if cnt >= eq_min_pts
+        avg = f_avg_cluster(pl_p, pl)
+        first = f_first_bar(pl_p, pl_t, pl)
+        ln = line.new(first, avg, bar_index + 10, avg, color=color.new(color.lime, 0), width=2, style=line.style_dashed)
+        lb = label.new(bar_index + 10, avg, "EQL x" + str.tostring(cnt), style=label.style_label_left, color=color.new(color.lime, 20), textcolor=color.black, size=size.small)
+        array.push(eql_lines, ln)
+        array.push(eql_lbls, lb)
+        if array.size(eql_lines) > 5
+            line.delete(array.shift(eql_lines))
+            label.delete(array.shift(eql_lbls))
+
+// ─── PREMIUM / DISCOUNT ARRAY ───────────────────────────────────────────────
+range_hi  = ta.highest(high, pd_lookback)
+range_lo  = ta.lowest (low,  pd_lookback)
+range_mid = (range_hi + range_lo) / 2
+
+prem_bot = range_mid + (range_hi - range_mid) * 0.382
+disc_top = range_mid - (range_mid - range_lo) * 0.382
+
+var box prem_box = na
+var box disc_box = na
+var box eq_box   = na
+
+if show_pd and barstate.islast
+    box.delete(prem_box)
+    box.delete(disc_box)
+    box.delete(eq_box)
+    prem_box := box.new(bar_index - pd_lookback, range_hi, bar_index + 20, prem_bot, border_color=color.new(color.red, 60), bgcolor=color.new(color.red, 93), text="PREMIUM — sell zone", text_color=color.new(color.red, 0), text_size=size.tiny, text_halign=text.align_right)
+    disc_box := box.new(bar_index - pd_lookback, disc_top, bar_index + 20, range_lo, border_color=color.new(color.lime, 60), bgcolor=color.new(color.lime, 93), text="DISCOUNT — buy zone", text_color=color.new(color.green, 0), text_size=size.tiny, text_halign=text.align_right)
+    eq_box   := box.new(bar_index - pd_lookback, prem_bot, bar_index + 20, disc_top, border_color=color.new(color.gray, 80), bgcolor=color.new(color.gray, 96), text="EQUILIBRIUM", text_color=color.gray, text_size=size.tiny, text_halign=text.align_right)
+
+in_premium     = close > prem_bot
+in_discount    = close < disc_top
+in_equilibrium = not in_premium and not in_discount
+
+// ─── INDUCEMENT (failed breakout of multi-touch level) ──────────────────────
+// Track most recent multi-touched resistance and support
+var float ind_res = na
+var int   ind_res_touches = 0
+var int   ind_res_first   = na
+var float ind_sup = na
+var int   ind_sup_touches = 0
+var int   ind_sup_first   = na
+
+if not na(ph)
+    if na(ind_res) or math.abs(ph - ind_res) / ind_res > tol_frac
+        // New resistance candidate
+        ind_res := ph
+        ind_res_touches := 1
+        ind_res_first := bar_index[piv_right]
+    else
+        // Touch on same resistance
+        ind_res_touches := ind_res_touches + 1
+
+if not na(pl)
+    if na(ind_sup) or math.abs(pl - ind_sup) / ind_sup > tol_frac
+        ind_sup := pl
+        ind_sup_touches := 1
+        ind_sup_first := bar_index[piv_right]
+    else
+        ind_sup_touches := ind_sup_touches + 1
+
+// Inducement: level had ≥ N touches, just got swept, close back inside
+ind_hi_fire = not na(ind_res) and ind_res_touches >= ind_min_touches and high > ind_res and close < ind_res
+ind_lo_fire = not na(ind_sup) and ind_sup_touches >= ind_min_touches and low  < ind_sup and close > ind_sup
+
+plotshape(ind_hi_fire, "Inducement High", shape.xcross,  location.abovebar, color.new(color.orange, 0), size=size.normal, text="IND↑")
+plotshape(ind_lo_fire, "Inducement Low",  shape.xcross,  location.belowbar, color.new(color.aqua, 0),   size=size.normal, text="IND↓")
+
+// Reset touch count after inducement fires (level is "used")
+if ind_hi_fire
+    ind_res_touches := 0
+if ind_lo_fire
+    ind_sup_touches := 0
+
+// ─── DEALING RANGE / LAST CLEAR SWING ───────────────────────────────────────
+var float swing_hi = na
+var float swing_lo = na
+var int   swing_hi_bar = na
+var int   swing_lo_bar = na
+var label lbl_sh = na
+var label lbl_sl = na
+
+if not na(ph)
+    swing_hi := ph
+    swing_hi_bar := bar_index[piv_right]
+
+if not na(pl)
+    swing_lo := pl
+    swing_lo_bar := bar_index[piv_right]
+
+if show_swings and barstate.islast
+    if not na(lbl_sh)
+        label.delete(lbl_sh)
+    if not na(lbl_sl)
+        label.delete(lbl_sl)
+    if not na(swing_hi)
+        lbl_sh := label.new(bar_index + 5, swing_hi, "SH " + str.tostring(swing_hi, "#.##"), style=label.style_label_left, color=color.new(color.maroon, 30), textcolor=color.white, size=size.tiny)
+    if not na(swing_lo)
+        lbl_sl := label.new(bar_index + 5, swing_lo, "SL " + str.tostring(swing_lo, "#.##"), style=label.style_label_left, color=color.new(color.green, 30), textcolor=color.white, size=size.tiny)
+
+// ─── EXPORTS (data_window — consumed by Modules B and C) ────────────────────
+plot(in_premium     ? 1 : 0, "InPremium",      display=display.data_window)
+plot(in_discount    ? 1 : 0, "InDiscount",     display=display.data_window)
+plot(in_equilibrium ? 1 : 0, "InEquilibrium",  display=display.data_window)
+plot(ind_hi_fire    ? 1 : 0, "InducementHi",   display=display.data_window)
+plot(ind_lo_fire    ? 1 : 0, "InducementLo",   display=display.data_window)
+plot(nz(swing_hi, 0),        "SwingHi",        display=display.data_window)
+plot(nz(swing_lo, 0),        "SwingLo",        display=display.data_window)
+plot(range_hi,               "RangeHi",        display=display.data_window)
+plot(range_lo,               "RangeLo",        display=display.data_window)
+plot(range_mid,              "RangeMid",       display=display.data_window)
+plot(nz(ind_res, 0),         "IndResistance",  display=display.data_window)
+plot(nz(ind_sup, 0),         "IndSupport",     display=display.data_window)
+plot(ind_res_touches,        "ResTouchCount",  display=display.data_window)
+plot(ind_sup_touches,        "SupTouchCount",  display=display.data_window)
+
+// ─── DASHBOARD ───────────────────────────────────────────────────────────────
+var table dash = table.new(position.bottom_right, 2, 6, bgcolor=color.new(color.black, 65), border_width=1, border_color=color.new(color.gray, 50))
+if barstate.islast
+    table.cell(dash, 0, 0, "LIQ ENGINE", bgcolor=color.new(color.navy, 30), text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 0, syminfo.ticker, bgcolor=color.new(color.navy, 30), text_color=color.white, text_size=size.small)
+    table.cell(dash, 0, 1, "Range Pos", text_color=color.gray, text_size=size.tiny)
+    pos_txt = in_premium ? "PREMIUM" : in_discount ? "DISCOUNT" : "EQ"
+    pos_col = in_premium ? color.red : in_discount ? color.lime : color.gray
+    table.cell(dash, 1, 1, pos_txt, text_color=pos_col, text_size=size.tiny)
+    table.cell(dash, 0, 2, "Swing H", text_color=color.gray, text_size=size.tiny)
+    table.cell(dash, 1, 2, na(swing_hi) ? "-" : str.tostring(swing_hi, "#.##"), text_color=color.red, text_size=size.tiny)
+    table.cell(dash, 0, 3, "Swing L", text_color=color.gray, text_size=size.tiny)
+    table.cell(dash, 1, 3, na(swing_lo) ? "-" : str.tostring(swing_lo, "#.##"), text_color=color.lime, text_size=size.tiny)
+    table.cell(dash, 0, 4, "Range Mid", text_color=color.gray, text_size=size.tiny)
+    table.cell(dash, 1, 4, str.tostring(range_mid, "#.##"), text_color=color.yellow, text_size=size.tiny)
+    table.cell(dash, 0, 5, "Last Sweep", text_color=color.gray, text_size=size.tiny)
+    sw_txt = ind_hi_fire ? "IND HI" : ind_lo_fire ? "IND LO" : "-"
+    sw_col = ind_hi_fire ? color.orange : ind_lo_fire ? color.aqua : color.gray
+    table.cell(dash, 1, 5, sw_txt, text_color=sw_col, text_size=size.tiny)

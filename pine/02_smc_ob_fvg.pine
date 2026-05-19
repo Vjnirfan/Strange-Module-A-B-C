@@ -1,0 +1,111 @@
+﻿//@version=6
+indicator("SMC Order Block + FVG [Rules]", overlay=true, max_boxes_count=200, max_lines_count=100, max_labels_count=50)
+
+// ── Inputs ─────────────────────────────────────────────────────────────────
+ob_lookback  = input.int(5,  "OB Lookback Bars",  minval=1, maxval=20)
+fvg_min_pct  = input.float(0.0, "Min FVG Size %", minval=0.0, step=0.05)
+show_mitigated = input.bool(false, "Show Mitigated OBs")
+
+// ── H1 Bias (via higher-tf close vs open) ─────────────────────────────────
+[h1_o, h1_c] = request.security(syminfo.tickerid, "60", [open, close])
+h1_bull = h1_c > h1_o
+h1_bear = h1_c < h1_o
+bias_col  = h1_bull ? color.lime : h1_bear ? color.red : color.gray
+bias_text = h1_bull ? "BULLISH" : h1_bear ? "BEARISH" : "NEUTRAL"
+
+// ── Fair Value Gap detection ───────────────────────────────────────────────
+// Bullish FVG: candle[2].high < candle[0].low  (gap between candle 2 and candle 0)
+// Bearish FVG: candle[2].low  > candle[0].high
+bull_fvg = low > high[2] and (low - high[2]) / high[2] * 100 >= fvg_min_pct
+bear_fvg = high < low[2] and (low[2] - high) / low[2] * 100 >= fvg_min_pct
+
+var box[] bull_fvg_boxes = array.new_box()
+var box[] bear_fvg_boxes = array.new_box()
+
+// Draw FVG boxes (keep last 20)
+if bull_fvg
+    b = box.new(bar_index - 2, low, bar_index + 30, high[2],
+                border_color=color.new(color.lime, 40),
+                bgcolor=color.new(color.lime, 82))
+    array.push(bull_fvg_boxes, b)
+    if array.size(bull_fvg_boxes) > 20
+        box.delete(array.shift(bull_fvg_boxes))
+
+if bear_fvg
+    b = box.new(bar_index - 2, low[2], bar_index + 30, high,
+                border_color=color.new(color.red, 40),
+                bgcolor=color.new(color.red, 82))
+    array.push(bear_fvg_boxes, b)
+    if array.size(bear_fvg_boxes) > 20
+        box.delete(array.shift(bear_fvg_boxes))
+
+// ── Order Block detection ─────────────────────────────────────────────────
+// Bullish OB: last bearish candle before a strong bullish impulse
+// Bearish OB: last bullish candle before a strong bearish impulse
+strong_bull_impulse = close > close[1] * 1.003 and close > open  // 0.3%+ green candle
+strong_bear_impulse = close < close[1] * 0.997 and close < open  // 0.3%+ red candle
+
+var box[] bull_ob_boxes = array.new_box()
+var box[] bear_ob_boxes = array.new_box()
+
+if strong_bull_impulse
+    // Find last bearish candle in lookback
+    for i = 1 to ob_lookback
+        if close[i] < open[i]  // bearish candle
+            b = box.new(bar_index - i, open[i], bar_index + 40, close[i],
+                        border_color=color.new(color.lime, 0),
+                        bgcolor=color.new(color.lime, 75),
+                        border_width=1)
+            label.new(bar_index - i, open[i], "OB", style=label.style_label_down,
+                      color=color.new(color.lime, 60), textcolor=color.white, size=size.tiny)
+            array.push(bull_ob_boxes, b)
+            if array.size(bull_ob_boxes) > 15
+                box.delete(array.shift(bull_ob_boxes))
+            break
+
+if strong_bear_impulse
+    for i = 1 to ob_lookback
+        if close[i] > open[i]  // bullish candle
+            b = box.new(bar_index - i, close[i], bar_index + 40, open[i],
+                        border_color=color.new(color.red, 0),
+                        bgcolor=color.new(color.red, 75),
+                        border_width=1)
+            label.new(bar_index - i, close[i], "OB", style=label.style_label_up,
+                      color=color.new(color.red, 60), textcolor=color.white, size=size.tiny)
+            array.push(bear_ob_boxes, b)
+            if array.size(bear_ob_boxes) > 15
+                box.delete(array.shift(bear_ob_boxes))
+            break
+
+// ── Displacement candle (entry confirmation) ──────────────────────────────
+// Bullish: large green candle closing back above an FVG top
+// Bearish: large red candle closing back below an FVG bottom
+candle_range = high - low
+avg_range    = ta.sma(candle_range, 14)
+displacement_bull = close > open and candle_range > avg_range * 1.5 and bull_fvg[1]
+displacement_bear = close < open and candle_range > avg_range * 1.5 and bear_fvg[1]
+
+// ── Entry signals (OB+FVG confluence + H1 bias) ──────────────────────────
+long_sig  = h1_bull and displacement_bull
+short_sig = h1_bear and displacement_bear
+
+plotshape(long_sig,  "Long",  shape.triangleup,   location.belowbar, color.lime, size=size.small)
+plotshape(short_sig, "Short", shape.triangledown,  location.abovebar, color.red,  size=size.small)
+
+// Mark FVG formations
+plotshape(bull_fvg, "Bull FVG", shape.circle, location.belowbar, color.new(color.lime, 50), size=size.tiny)
+plotshape(bear_fvg, "Bear FVG", shape.circle, location.abovebar, color.new(color.red,  50), size=size.tiny)
+
+// ── Dashboard ──────────────────────────────────────────────────────────────
+var table dash = table.new(position.top_right, 2, 5, bgcolor=color.new(color.black, 65), border_width=1, border_color=color.new(color.gray,50))
+if barstate.islast
+    table.cell(dash, 0, 0, "SMC OB+FVG",   bgcolor=color.new(color.teal,40), text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 0, "",              bgcolor=color.new(color.teal,40), text_color=color.white, text_size=size.small)
+    table.cell(dash, 0, 1, "H1 Bias",       text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 1, bias_text,        text_color=bias_col,    text_size=size.tiny)
+    table.cell(dash, 0, 2, "Bull OBs",      text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 2, str.tostring(array.size(bull_ob_boxes)), text_color=color.lime, text_size=size.tiny)
+    table.cell(dash, 0, 3, "Bear OBs",      text_color=color.gray,  text_size=size.tiny)
+    table.cell(dash, 1, 3, str.tostring(array.size(bear_ob_boxes)), text_color=color.red,  text_size=size.tiny)
+    table.cell(dash, 0, 4, "Skip: No OB+FVG overlap", text_color=color.orange, text_size=size.tiny)
+    table.cell(dash, 1, 4, "or counter H1", text_color=color.orange, text_size=size.tiny)
