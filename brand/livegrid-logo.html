@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LivegridAV — Logo system</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { background: #eceeed; font-family: 'Space Grotesk', sans-serif; }
+  @keyframes lgPop {
+    0%   { transform: scale(0.35); opacity: 0.12; }
+    14%  { transform: scale(1);    opacity: 1; }
+    78%  { transform: scale(1);    opacity: 1; }
+    100% { transform: scale(0.35); opacity: 0.12; }
+  }
+</style>
+</head>
+<body>
+
+<div style="min-height:100vh; background:#eceeed; padding:60px 48px 90px; display:flex; flex-direction:column; gap:28px;">
+
+  <header style="max-width:1180px; margin:0 auto 8px; width:100%; display:flex; flex-direction:column; gap:12px;">
+    <div style="font-family:'Space Mono',monospace; font-size:12px; letter-spacing:0.18em; text-transform:uppercase; color:#1fa093;">LivegridAV · Signal Grid</div>
+    <h1 style="margin:0; font-size:34px; font-weight:600; letter-spacing:-0.02em; color:#161b1a;">Logo system</h1>
+    <p style="margin:0; max-width:600px; font-size:15px; line-height:1.6; color:#525a58;">The mark is a 5×5 LED matrix rising like a signal — a video wall coming to life. It holds from wall scale down to a 16px favicon.</p>
+  </header>
+
+  <div style="max-width:1180px; margin:0 auto; width:100%; display:flex; flex-direction:column; gap:24px;">
+
+    <!-- HERO: primary mark -->
+    <section style="background:#ffffff; border:1px solid #dcdfde; border-radius:20px; padding:72px 48px; display:flex; align-items:center; justify-content:center; gap:64px; flex-wrap:wrap;">
+      <div data-grid="heroGrid" style="display:grid; grid-template-columns:repeat(5,48px); grid-template-rows:repeat(5,48px); gap:9px;"></div>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <div style="font-size:56px; font-weight:600; letter-spacing:-0.025em; color:#161b1a; line-height:1;">livegrid<span style="color:#1fa093;">AV</span></div>
+        <div style="font-family:'Space Mono',monospace; font-size:12px; letter-spacing:0.3em; text-transform:uppercase; color:#8a918f; padding-left:0.3em;">interactive led</div>
+      </div>
+    </section>
+
+    <!-- ROW: lockups -->
+    <div style="display:flex; gap:24px; flex-wrap:wrap;">
+      <section style="flex:1 1 320px; background:#ffffff; border:1px solid #dcdfde; border-radius:20px; padding:40px; display:flex; flex-direction:column; gap:28px;">
+        <div style="font-family:'Space Mono',monospace; font-size:11px; letter-spacing:0.12em; text-transform:uppercase; color:#8a918f;">Horizontal lockup</div>
+        <div style="flex:1; display:flex; align-items:center; justify-content:center; gap:18px; padding:24px 0;">
+          <div data-grid="lockGrid" style="display:grid; grid-template-columns:repeat(5,15px); grid-template-rows:repeat(5,15px); gap:3px;"></div>
+          <div style="font-size:34px; font-weight:600; letter-spacing:-0.025em; color:#161b1a;">livegrid<span style="color:#1fa093;">AV</span></div>
+        </div>
+      </section>
+      <section style="flex:1 1 320px; background:#ffffff; border:1px solid #dcdfde; border-radius:20px; padding:40px; display:flex; flex-direction:column; gap:28px;">
+        <div style="font-family:'Space Mono',monospace; font-size:11px; letter-spacing:0.12em; text-transform:uppercase; color:#8a918f;">Stacked lockup</div>
+        <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; padding:8px 0;">
+          <div data-grid="lockGrid" style="display:grid; grid-template-columns:repeat(5,17px); grid-template-rows:repeat(5,17px); gap:3.5px;"></div>
+          <div style="font-size:30px; font-weight:600; letter-spacing:-0.025em; color:#161b1a;">livegrid<span style="color:#1fa093;">AV</span></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ROW: inverse + app icon + favicon -->
+    <div style="display:flex; gap:24px; flex-wrap:wrap;">
+      <section style="flex:2 1 420px; background:#13201e; border-radius:20px; padding:56px 48px; display:flex; align-items:center; justify-content:center; gap:36px; flex-wrap:wrap;">
+        <div data-grid="darkGrid" style="display:grid; grid-template-columns:repeat(5,38px); grid-template-rows:repeat(5,38px); gap:7px;"></div>
+        <div style="font-size:42px; font-weight:600; letter-spacing:-0.025em; color:#f4f6f5;">livegrid<span style="color:#3fd6c8;">AV</span></div>
+      </section>
+
+      <section style="flex:1 1 260px; background:#ffffff; border:1px solid #dcdfde; border-radius:20px; padding:36px; display:flex; flex-direction:column; gap:24px;">
+        <div style="font-family:'Space Mono',monospace; font-size:11px; letter-spacing:0.12em; text-transform:uppercase; color:#8a918f;">App icon</div>
+        <div style="flex:1; display:flex; align-items:center; justify-content:center; gap:20px;">
+          <div style="width:96px; height:96px; border-radius:22px; background:#13201e; display:grid; place-items:center; box-shadow:0 8px 24px rgba(19,32,30,0.18);">
+            <div data-grid="iconGrid" style="display:grid; grid-template-columns:repeat(5,8px); grid-template-rows:repeat(5,8px); gap:3px;"></div>
+          </div>
+          <div style="width:64px; height:64px; border-radius:15px; background:#1fa093; display:grid; place-items:center;">
+            <div data-grid="iconGridLight" style="display:grid; grid-template-columns:repeat(5,5px); grid-template-rows:repeat(5,5px); gap:2px;"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ROW: clear space + scale + color -->
+    <div style="display:flex; gap:24px; flex-wrap:wrap;">
+      <section style="flex:1 1 300px; background:#ffffff; border:1px solid #dcdfde; border-radius:20px; padding:36px; display:flex; flex-direction:column; gap:24px;">
+        <div style="font-family:'Space Mono',monospace; font-size:11px; letter-spacing:0.12em; text-transform:uppercase; color:#8a918f;">Scale test</div>
+        <div style="flex:1; display:flex; align-items:flex-end; justify-content:center; gap:26px; padding:12px 0;">
+          <div style="display:flex; flex-direction:column; align-items:center; gap:10px;">
+            <div data-grid="heroGrid" style="display:grid; grid-template-columns:repeat(5,18px); grid-template-rows:repeat(5,18px); gap:3.5px;"></div>
+            <div style="font-family:'Space Mono',monospace; font-size:10px; color:#b3b9b7;">96px</div>
+          </div>
+          <div style="display:flex; flex-direction:column; align-items:center; gap:10px;">
+            <div data-grid="heroGrid" style="display:grid; grid-template-columns:repeat(5,8px); grid-template-rows:repeat(5,8px); gap:2px;"></div>
+            <div style="font-family:'Space Mono',monospace; font-size:10px; color:#b3b9b7;">44px</div>
+          </div>
+          <div style="display:flex; flex-direction:column; align-items:center; gap:10px;">
+            <div data-grid="heroGrid" style="display:grid; grid-template-columns:repeat(5,3px); grid-template-rows:repeat(5,3px); gap:1px;"></div>
+            <div style="font-family:'Space Mono',monospace; font-size:10px; color:#b3b9b7;">16px</div>
+          </div>
+        </div>
+      </section>
+
+      <section style="flex:1 1 300px; background:#ffffff; border:1px solid #dcdfde; border-radius:20px; padding:36px; display:flex; flex-direction:column; gap:24px;">
+        <div style="font-family:'Space Mono',monospace; font-size:11px; letter-spacing:0.12em; text-transform:uppercase; color:#8a918f;">Palette</div>
+        <div style="flex:1; display:flex; align-items:stretch; gap:14px;">
+          <div style="flex:1; border-radius:13px; background:#1fa093; display:flex; align-items:flex-end; padding:12px; min-height:120px;">
+            <div style="font-family:'Space Mono',monospace; font-size:11px; color:#eafaf8;">#1FA093<br><span style="opacity:0.7;">aqua</span></div>
+          </div>
+          <div style="flex:1; border-radius:13px; background:#13201e; display:flex; align-items:flex-end; padding:12px;">
+            <div style="font-family:'Space Mono',monospace; font-size:11px; color:#9fb3ae;">#13201E<br><span style="opacity:0.7;">ink</span></div>
+          </div>
+          <div style="flex:1; border-radius:13px; background:#3fd6c8; display:flex; align-items:flex-end; padding:12px;">
+            <div style="font-family:'Space Mono',monospace; font-size:11px; color:#0c3733;">#3FD6C8<br><span style="opacity:0.7;">glow</span></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+  </div>
+
+  <footer style="max-width:1180px; margin:8px auto 0; width:100%; font-family:'Space Mono',monospace; font-size:11px; color:#8a918f; line-height:1.7;">
+    Signal Grid — locked. The 5×5 matrix rises in the column pattern [2,4,3,5,4]; lit cells sweep on from the bottom-left.
+  </footer>
+
+</div>
+
+<script>
+  // Ported 1:1 from the original DCLogic component.
+  // The mark is a 5x5 grid; each column lights up from the bottom to a set height.
+  function buildGrid(size, palette, radiusOverride, animate) {
+    const heights = [2, 4, 3, 5, 4];
+    const r = radiusOverride != null ? radiusOverride
+            : (size <= 5 ? 1 : size <= 9 ? 2 : size <= 20 ? 3 : 6);
+    const out = [];
+    for (let row = 0; row < 5; row++) {
+      for (let col = 0; col < 5; col++) {
+        const on = (5 - row) <= heights[col];
+        if (on) {
+          let s = `background:${palette.on}; border-radius:${r}px;`;
+          if (palette.glow) s += ` box-shadow:0 0 ${palette.blur}px ${palette.on};`;
+          if (animate) {
+            const order = col + (4 - row); // diagonal sweep, bottom-left first
+            s += ` animation: lgPop 3.4s ease-in-out infinite; animation-delay:${(order * 0.13).toFixed(2)}s;`;
+          }
+          out.push({ style: s });
+        } else {
+          out.push({ style: `background:${palette.off}; border-radius:${r}px;` });
+        }
+      }
+    }
+    return out;
+  }
+
+  const lightGlow = { on: '#1fa093', off: '#e1e6e5', glow: true, blur: 11 };
+  const light     = { on: '#1fa093', off: '#dfe4e3', glow: false };
+  const dark      = { on: '#3fd6c8', off: '#22332f', glow: true, blur: 10 };
+  const iconDark  = { on: '#3fd6c8', off: '#1c2b27', glow: false };
+  const iconLight = { on: '#0c3733', off: 'rgba(255,255,255,0.28)', glow: false };
+
+  const grids = {
+    heroGrid:      buildGrid(48, lightGlow, null, true),
+    lockGrid:      buildGrid(15, light),
+    darkGrid:      buildGrid(38, dark, null, true),
+    iconGrid:      buildGrid(8, iconDark),
+    iconGridLight: buildGrid(5, iconLight),
+  };
+
+  document.querySelectorAll('[data-grid]').forEach(container => {
+    const cells = grids[container.getAttribute('data-grid')];
+    if (!cells) return;
+    container.innerHTML = '';
+    for (const cell of cells) {
+      const el = document.createElement('div');
+      el.setAttribute('style', cell.style);
+      container.appendChild(el);
+    }
+  });
+</script>
+</body>
+</html>
